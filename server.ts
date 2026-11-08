@@ -298,9 +298,9 @@ app.post('/api/auth/driver/register', async (req, res) => {
       vehicleCapacity,
     } = req.body;
 
-    if (!fullName || !email || !password || !licenseNumber || !registrationNumber) {
+    if (!fullName || !email || !password || !licenseNumber) {
       return res.status(400).json({
-        error: 'Full name, email, password, license, and vehicle registration are required.',
+        error: 'Full name, email, password, and license number are required.',
       });
     }
 
@@ -343,12 +343,16 @@ app.post('/api/auth/driver/register', async (req, res) => {
       })
       .returning();
 
+    const generatedRegNumber = registrationNumber
+      ? registrationNumber.toUpperCase().trim()
+      : `VAN-${Math.floor(1000 + Math.random() * 9000)}`;
+
     const [newVehicle] = await db
       .insert(vehicles)
       .values({
         driverId: newDriverProfile.id,
-        registrationNumber: registrationNumber.toUpperCase().trim(),
-        model: vehicleModel || 'Toyota HiAce Van',
+        registrationNumber: generatedRegNumber,
+        model: vehicleModel || 'University Van',
         color: vehicleColor || 'White',
         capacity: Number(vehicleCapacity) || 14,
       })

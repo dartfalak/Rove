@@ -16,13 +16,16 @@ import { AdminDashboard } from './components/AdminDashboard.tsx';
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(
-    localStorage.getItem('uniride_auth_token')
+    localStorage.getItem('rove_auth_token') || localStorage.getItem('uniride_auth_token')
   );
   const [loading, setLoading] = useState<boolean>(true);
 
   // Fetch current user from session token
   const fetchCurrentUser = async (tokenToUse?: string) => {
-    const token = tokenToUse || localStorage.getItem('uniride_auth_token');
+    const token =
+      tokenToUse ||
+      localStorage.getItem('rove_auth_token') ||
+      localStorage.getItem('uniride_auth_token');
     if (!token) {
       setCurrentUser(null);
       setLoading(false);
@@ -41,6 +44,7 @@ export default function App() {
         setCurrentUser(data.user);
       } else {
         // Token expired or invalid
+        localStorage.removeItem('rove_auth_token');
         localStorage.removeItem('uniride_auth_token');
         setAuthToken(null);
         setCurrentUser(null);
@@ -58,12 +62,14 @@ export default function App() {
   }, []);
 
   const handleAuthSuccess = (token: string, user: User) => {
-    localStorage.setItem('uniride_auth_token', token);
+    localStorage.setItem('rove_auth_token', token);
+    localStorage.removeItem('uniride_auth_token');
     setAuthToken(token);
     setCurrentUser(user);
   };
 
   const handleLogout = () => {
+    localStorage.removeItem('rove_auth_token');
     localStorage.removeItem('uniride_auth_token');
     setAuthToken(null);
     setCurrentUser(null);
@@ -74,7 +80,7 @@ export default function App() {
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
         <div className="text-center space-y-4">
           <div className="w-14 h-14 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-white font-bold text-base">Loading UniRide Terminal...</p>
+          <p className="text-white font-bold text-base">Loading Rove Terminal...</p>
         </div>
       </div>
     );
@@ -97,7 +103,7 @@ export default function App() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-black text-xl tracking-tight text-white">UniRide</span>
+                <span className="font-black text-xl tracking-tight text-white">Rove</span>
                 <span
                   className={`px-2 py-0.5 text-[10px] font-extrabold uppercase rounded-full border ${
                     currentUser.role === 'student'
@@ -147,7 +153,7 @@ export default function App() {
             <button
               onClick={handleLogout}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-rose-950/60 hover:text-rose-300 hover:border-rose-800 text-slate-300 border border-slate-800 rounded-xl text-xs font-semibold transition"
-              title="Sign Out of UniRide"
+              title="Sign Out of Rove"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -170,7 +176,7 @@ export default function App() {
       {/* FOOTER */}
       <footer className="bg-white border-t border-slate-200 py-6 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p>© 2026 UniRide • University Pick & Drop Transportation Platform</p>
+          <p>© 2026 Rove • University Pick & Drop Transportation Platform</p>
           <div className="flex items-center gap-4 text-slate-400">
             <span>Real Location Geocoding API</span>
             <span>•</span>

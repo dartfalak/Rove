@@ -253,8 +253,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       lat: currentCoords.lat,
       lng: currentCoords.lng,
       type: 'driver',
-      title: `Your Van: ${vehicle?.model || 'Van'}`,
-      subtitle: vehicle?.registrationNumber || 'Van Plate',
+      title: 'Your Van (Campus Shuttle)',
+      subtitle: `${vehicle?.capacity || 14} Seats • Active`,
       badge: isSharing ? 'Live Moving' : 'Current Pos',
       isSharing,
     },
@@ -326,8 +326,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
               <Phone className="w-4 h-4 text-emerald-400" /> {driverProfile?.phone || currentUser.phone}
             </span>
             <span>•</span>
-            <span className="bg-slate-700/60 px-2.5 py-0.5 rounded-md font-mono text-xs text-indigo-200">
-              {vehicle?.model} ({vehicle?.registrationNumber}) - {vehicle?.capacity || 14} Seats
+            <span className="bg-slate-700/60 px-2.5 py-0.5 rounded-md text-xs text-indigo-200">
+              Campus Shuttle Van ({vehicle?.capacity || 14} Seats)
             </span>
           </div>
         </div>

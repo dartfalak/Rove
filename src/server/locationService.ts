@@ -20,7 +20,7 @@ export async function searchLocations(query: string): Promise<LocationSuggestion
     const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(cleanQuery)}&limit=6`;
     const res = await fetch(url, {
       headers: {
-        'User-Agent': 'UniRide-UniversityApp/2.0 (student.transport@uniride.edu)',
+        'User-Agent': 'Rove-UniversityTransport/2.0 (contact@rove.edu)',
       },
     });
 
@@ -61,7 +61,7 @@ export async function searchLocations(query: string): Promise<LocationSuggestion
     )}&limit=5&addressdetails=1`;
     const res = await fetch(nominatimUrl, {
       headers: {
-        'User-Agent': 'UniRide-UniversityTransport/2.0 (contact@uniride.edu)',
+        'User-Agent': 'Rove-UniversityTransport/2.0 (contact@rove.edu)',
         'Accept-Language': 'en',
       },
     });
@@ -96,7 +96,7 @@ export async function reverseGeocode(lat: number, lng: number): Promise<{ addres
     const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
     const res = await fetch(url, {
       headers: {
-        'User-Agent': 'UniRide-UniversityTransport/2.0 (contact@uniride.edu)',
+        'User-Agent': 'Rove-UniversityTransport/2.0 (contact@rove.edu)',
         'Accept-Language': 'en',
       },
     });

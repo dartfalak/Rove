@@ -262,7 +262,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           lng: d.location.longitude,
           type: 'driver',
           title: `Driver ${d.name}`,
-          subtitle: `${d.vehicle?.model || 'Van'} (${d.vehicle?.regNumber || 'ICT-782'}) • ${d.location.speed || 0} km/h`,
+          subtitle: `Campus Shuttle Van • ${d.location.speed || 0} km/h`,
           badge: d.location.isSharing ? 'Live on Road' : 'Standby',
           isSharing: d.location.isSharing,
           heading: d.location.heading,
@@ -288,7 +288,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
             Central Transportation Operations Control
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            UniRide Administration & Fleet Control
+            Rove Administration & Fleet Control
           </h1>
           <p className="text-slate-300 text-sm mt-1">
             Automating university pick & drop scheduling, intelligent route clustering, and live fleet monitoring.
@@ -525,7 +525,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                           </button>
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5">
-                          {t.vehicle?.model || 'Toyota HiAce'} ({t.vehicle?.registrationNumber || 'ICT-782'})
+                          University Campus Van
                         </div>
                         <div className="text-[11px] text-emerald-700 font-semibold mt-1 flex items-center gap-1">
                           <Users className="w-3 h-3" />
@@ -631,8 +631,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                     </span>
                   </div>
 
-                  <p className="text-xs text-slate-500 mt-1 font-mono">
-                    {d.vehicle?.model} ({d.vehicle?.regNumber})
+                  <p className="text-xs text-slate-500 mt-1">
+                    Campus Shuttle Van
                   </p>
 
                   <p className="text-xs text-slate-600 mt-2 flex items-center gap-1.5">
@@ -797,12 +797,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   {/* Vehicle Spec Card */}
                   <div className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-3 gap-2 text-center text-xs">
                     <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Van Model</span>
-                      <strong className="text-slate-800 block truncate">{d.vehicle?.model || 'HiAce'}</strong>
+                      <span className="text-[10px] text-slate-400 block font-medium">Service</span>
+                      <strong className="text-slate-800 block truncate">University Shuttle</strong>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Registration</span>
-                      <strong className="text-slate-900 font-mono block">{d.vehicle?.registrationNumber || 'ICT-782'}</strong>
+                      <span className="text-[10px] text-slate-400 block font-medium">Van Color</span>
+                      <strong className="text-slate-800 block">{d.vehicle?.color || 'White'}</strong>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-400 block font-medium">Capacity</span>
@@ -928,8 +928,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   }`}
                 >
                   <span>{d.user.fullName}</span>
-                  <span className="font-mono text-slate-500">
-                    {d.vehicle?.model} ({d.vehicle?.registrationNumber})
+                  <span className="text-slate-500 font-medium">
+                    Shuttle Van ({d.vehicle?.capacity || 14} Seats)
                   </span>
                 </button>
               ))}
@@ -958,7 +958,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-900">Add New Student to UniRide</h3>
+              <h3 className="text-base font-bold text-slate-900">Add New Student to Rove</h3>
               <button onClick={() => setShowAddStudentModal(false)} className="text-slate-400 p-1">
                 ✕
               </button>
@@ -972,7 +972,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   required
                   value={newStudentForm.fullName}
                   onChange={(e) => setNewStudentForm({ ...newStudentForm, fullName: e.target.value })}
-                  placeholder="e.g. Sana Malik"
+                  placeholder="Enter full name"
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -987,7 +987,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                     onChange={(e) =>
                       setNewStudentForm({ ...newStudentForm, studentIdNumber: e.target.value })
                     }
-                    placeholder="e.g. CS-2024-055"
+                    placeholder="Enter student ID number"
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -1012,7 +1012,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   required
                   value={newStudentForm.email}
                   onChange={(e) => setNewStudentForm({ ...newStudentForm, email: e.target.value })}
-                  placeholder="sana.malik@student.university.edu"
+                  placeholder="Enter university email address"
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -1023,7 +1023,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   type="text"
                   value={newStudentForm.phone}
                   onChange={(e) => setNewStudentForm({ ...newStudentForm, phone: e.target.value })}
-                  placeholder="+92 300 7654321"
+                  placeholder="Enter phone number"
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -1034,7 +1034,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   type="text"
                   value={newStudentForm.homeAddress}
                   onChange={(e) => setNewStudentForm({ ...newStudentForm, homeAddress: e.target.value })}
-                  placeholder="House 12, Street 5, Sector F-8"
+                  placeholder="Enter pickup address"
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
               </div>

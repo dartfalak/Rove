@@ -25,7 +25,7 @@ export const authenticateUser = async (
   next: NextFunction
 ) => {
   const authHeader = req.headers.authorization;
-  const devUid = req.headers['x-uniride-user'] as string | undefined;
+  const devUid = (req.headers['x-rove-user'] || req.headers['x-uniride-user']) as string | undefined;
 
   try {
     let resolvedUid: string | null = null;

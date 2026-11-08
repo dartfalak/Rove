@@ -251,7 +251,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       lng: activeTrip.liveTracking.longitude,
       type: 'driver',
       title: `Driver: ${activeTrip.driver.name}`,
-      subtitle: `${activeTrip.vehicle?.model || 'Van'} (${activeTrip.vehicle?.regNumber || 'ICT-782'})`,
+      subtitle: 'University Transport Van',
       badge: `${activeTrip.liveTracking.etaMinutes || 12} min ETA`,
       isSharing: true,
       heading: activeTrip.liveTracking.heading,
@@ -342,8 +342,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             {/* REAL LOCATION SEARCH: PICKUP LOCATION */}
             <div className="mb-5">
               <LocationSearchInput
-                label="Pickup Location (Real Address Search with Autocomplete)"
-                placeholder="Type your street, sector, building or use GPS..."
+                label="Pickup Location"
+                placeholder="Search pickup address or click GPS..."
                 initialValue={pickupAddress}
                 onSelect={(loc: SelectedLocation) => {
                   setPickupAddress(loc.address);
@@ -352,17 +352,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   setPickupLng(loc.longitude);
                 }}
               />
-              <div className="flex items-center justify-between mt-1 text-[11px] text-slate-500 font-mono">
-                <span>Coordinates: {pickupLat.toFixed(4)}, {pickupLng.toFixed(4)}</span>
-                <span className="text-blue-600 font-semibold">{pickupArea}</span>
-              </div>
+              {pickupAddress && (
+                <div className="flex items-center justify-between mt-1 text-[11px] text-slate-500 font-mono">
+                  <span>Coordinates: {pickupLat.toFixed(4)}, {pickupLng.toFixed(4)}</span>
+                  <span className="text-blue-600 font-semibold">{pickupArea}</span>
+                </div>
+              )}
             </div>
 
             {/* REAL LOCATION SEARCH: DESTINATION LOCATION */}
             <div className="mb-6">
               <LocationSearchInput
                 label="Drop-Off Destination"
-                placeholder="University Main Campus Gate or department..."
+                placeholder="Search destination address..."
                 initialValue={destinationAddress}
                 showCurrentLocationBtn={false}
                 onSelect={(loc: SelectedLocation) => {
@@ -547,18 +549,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                 {/* Vehicle Specs */}
                 {activeTrip.vehicle && (
-                  <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="grid grid-cols-2 gap-3 text-center">
                     <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-medium">Model</span>
-                      <strong className="text-xs text-slate-800 block truncate">{activeTrip.vehicle.model}</strong>
-                    </div>
-                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-medium">Reg Number</span>
-                      <strong className="text-xs text-slate-900 font-mono block">{activeTrip.vehicle.regNumber}</strong>
+                      <span className="text-[10px] text-slate-400 block font-medium">Service</span>
+                      <strong className="text-xs text-slate-800 block truncate">University Shuttle</strong>
                     </div>
                     <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
                       <span className="text-[10px] text-slate-400 block font-medium">Van Color</span>
-                      <strong className="text-xs text-slate-800 block">{activeTrip.vehicle.color}</strong>
+                      <strong className="text-xs text-slate-800 block">{activeTrip.vehicle.color || 'White'}</strong>
                     </div>
                   </div>
                 )}
@@ -699,7 +697,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   type="text"
                   value={profileForm.phone}
                   onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
-                  placeholder="+92 300 1234567"
+                  placeholder="Phone number"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
               </div>

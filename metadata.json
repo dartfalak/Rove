@@ -1,6 +1,6 @@
 {
-  "name": "UniRide",
-  "description": "University Pick & Drop Transportation Management Platform with automated scheduling, driver assignment, and live GPS tracking.",
+  "name": "Rove",
+  "description": "Rove - University Pick & Drop Transportation Management Platform with automated scheduling, driver assignment, and live GPS tracking.",
   "requestFramePermissions": [
     "geolocation"
   ],

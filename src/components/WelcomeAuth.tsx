@@ -39,7 +39,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
     studentIdNumber: '',
     gender: 'female',
     homeAddress: '',
-    pickupArea: 'Sector F-10',
+    pickupArea: '',
     latitude: 33.693,
     longitude: 73.008,
   });
@@ -51,9 +51,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
     password: '',
     phone: '',
     licenseNumber: '',
-    vehicleModel: 'Toyota HiAce Grand Cabin',
-    registrationNumber: '',
-    vehicleColor: 'White',
+    vehicleColor: '',
     vehicleCapacity: 14,
   });
 
@@ -132,7 +130,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
           University Transportation Platform
         </div>
         <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-          Uni<span className="text-blue-500">Ride</span>
+          Ro<span className="text-blue-500">ve</span>
         </h1>
         <p className="text-slate-400 text-sm sm:text-base">
           Automated university pick & drop scheduling, smart driver assignments, and live GPS tracking.
@@ -287,7 +285,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         required
                         value={studentForm.fullName}
                         onChange={(e) => setStudentForm({ ...studentForm, fullName: e.target.value })}
-                        placeholder="e.g. Maham Tariq"
+                        placeholder="Enter full name"
                         className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                       />
                     </div>
@@ -303,7 +301,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         onChange={(e) =>
                           setStudentForm({ ...studentForm, studentIdNumber: e.target.value })
                         }
-                        placeholder="e.g. CS-2024-041"
+                        placeholder="Enter student ID number"
                         className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                       />
                     </div>
@@ -330,7 +328,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         required
                         value={studentForm.phone}
                         onChange={(e) => setStudentForm({ ...studentForm, phone: e.target.value })}
-                        placeholder="+92 300 1234567"
+                        placeholder="Enter phone number"
                         className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                       />
                     </div>
@@ -340,7 +338,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                   <div>
                     <LocationSearchInput
                       label="Home / Default Pickup Location (Real Location Search)"
-                      placeholder="Type home address or click GPS icon..."
+                      placeholder="Search pickup address or click GPS icon..."
                       initialValue={studentForm.homeAddress}
                       onSelect={(loc: SelectedLocation) => {
                         setStudentForm({
@@ -365,7 +363,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     required
                     value={studentForm.email}
                     onChange={(e) => setStudentForm({ ...studentForm, email: e.target.value })}
-                    placeholder="student@university.edu"
+                    placeholder="Enter university email address"
                     className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
@@ -380,7 +378,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     required
                     value={studentForm.password}
                     onChange={(e) => setStudentForm({ ...studentForm, password: e.target.value })}
-                    placeholder="••••••••"
+                    placeholder="Enter password"
                     className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
@@ -415,7 +413,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         required
                         value={driverForm.fullName}
                         onChange={(e) => setDriverForm({ ...driverForm, fullName: e.target.value })}
-                        placeholder="e.g. Tariq Mahmood"
+                        placeholder="Enter driver full name"
                         className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
                     </div>
@@ -429,7 +427,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         required
                         value={driverForm.phone}
                         onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })}
-                        placeholder="+92 300 5123456"
+                        placeholder="Enter phone number"
                         className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
                     </div>
@@ -442,36 +440,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         onChange={(e) =>
                           setDriverForm({ ...driverForm, licenseNumber: e.target.value })
                         }
-                        placeholder="ISB-DL-88219"
-                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-300 mb-1">Van Model</label>
-                      <input
-                        type="text"
-                        required
-                        value={driverForm.vehicleModel}
-                        onChange={(e) =>
-                          setDriverForm({ ...driverForm, vehicleModel: e.target.value })
-                        }
-                        placeholder="Toyota HiAce Van"
-                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-300 mb-1">Reg Number</label>
-                      <input
-                        type="text"
-                        required
-                        value={driverForm.registrationNumber}
-                        onChange={(e) =>
-                          setDriverForm({ ...driverForm, registrationNumber: e.target.value })
-                        }
-                        placeholder="ICT-782"
+                        placeholder="Enter license number"
                         className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
                     </div>
@@ -488,7 +457,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     required
                     value={driverForm.email}
                     onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })}
-                    placeholder="tariq.driver@uniride.edu"
+                    placeholder="Enter driver email address"
                     className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                   />
                 </div>
@@ -503,20 +472,11 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     required
                     value={driverForm.password}
                     onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })}
-                    placeholder="••••••••"
+                    placeholder="Enter password"
                     className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                   />
                 </div>
               </div>
-
-              {authMode === 'login' && (
-                <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-[11px] text-slate-400">
-                  <span className="font-bold text-emerald-400">Quick Test Credentials:</span>
-                  <div className="mt-1 font-mono text-[10px]">
-                    tariq.driver@uniride.edu / driver123
-                  </div>
-                </div>
-              )}
 
               <button
                 type="submit"

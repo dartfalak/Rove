@@ -121,7 +121,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-[10px] text-slate-400 -mt-0.5 font-medium hidden sm:block">
-                University Pick & Drop Transportation Platform
+                Your campus. Your ride
               </p>
             </div>
           </div>

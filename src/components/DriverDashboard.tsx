@@ -1,0 +1,705 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Car,
+  Navigation,
+  MapPin,
+  Phone,
+  Clock,
+  Shield,
+  Users,
+  Compass,
+  ArrowRight,
+  RefreshCw,
+  Play,
+  Square,
+  Sparkles,
+  Calendar,
+  CheckCircle2,
+  Power,
+  Inbox,
+  AlertCircle,
+} from 'lucide-react';
+import { User, DriverTrip, Vehicle, DriverProfile } from '../types.ts';
+import { TransportationMap, MapMarker } from './TransportationMap.tsx';
+
+interface DriverDashboardProps {
+  currentUser: User;
+  onLogout?: () => void;
+}
+
+export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, onLogout }) => {
+  const todayStr = new Date().toISOString().split('T')[0];
+  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [driverProfile, setDriverProfile] = useState<DriverProfile | null>(null);
+  const [vehicle, setVehicle] = useState<Vehicle | null>(null);
+  const [isAvailable, setIsAvailable] = useState<boolean>(true);
+
+  const [trips, setTrips] = useState<DriverTrip[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<any[]>([]);
+  const [selectedTripId, setSelectedTripId] = useState<number | null>(null);
+
+  const [isSharing, setIsSharing] = useState<boolean>(false);
+  const [locationStatus, setLocationStatus] = useState<string>('Offline');
+  const [acceptingId, setAcceptingId] = useState<number | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  const [campusCoords, setCampusCoords] = useState<{ lat: number; lng: number }>({
+    lat: 33.6844,
+    lng: 73.0479,
+  });
+  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number }>({
+    lat: 33.705,
+    lng: 73.042,
+  });
+
+  const fetchDriverData = async (date: string) => {
+    try {
+      const res = await fetch(`/api/driver/dashboard?date=${date}`, {
+        headers: { 'x-uniride-user': currentUser.uid },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setDriverProfile(data.driver);
+        setVehicle(data.vehicle);
+        setIsAvailable(data.driver?.isAvailable ?? true);
+        setTrips(data.trips || []);
+        setIncomingRequests(data.incomingRequests || []);
+
+        if (data.universityCampus) {
+          setCampusCoords(data.universityCampus);
+        }
+
+        if (data.liveLocation) {
+          setIsSharing(Boolean(data.liveLocation.isSharing));
+          setCurrentCoords({
+            lat: data.liveLocation.latitude,
+            lng: data.liveLocation.longitude,
+          });
+          setLocationStatus(
+            data.liveLocation.isSharing ? 'Sharing Live GPS' : 'Standby / Stopped'
+          );
+        }
+
+        if (data.trips && data.trips.length > 0 && !selectedTripId) {
+          setSelectedTripId(data.trips[0].id);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load driver dashboard:', err);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchDriverData(selectedDate);
+    const interval = setInterval(() => {
+      fetchDriverData(selectedDate);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [selectedDate, currentUser.uid]);
+
+  // Toggle Availability
+  const handleToggleAvailability = async () => {
+    const nextState = !isAvailable;
+    try {
+      const res = await fetch('/api/driver/toggle-availability', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+        body: JSON.stringify({ isAvailable: nextState }),
+      });
+      if (res.ok) {
+        setIsAvailable(nextState);
+        setActionSuccess(`Availability set to: ${nextState ? 'Available for Rides' : 'Offline'}`);
+        setTimeout(() => setActionSuccess(null), 3000);
+      }
+    } catch (err) {
+      console.error('Failed to update availability:', err);
+    }
+  };
+
+  // Accept a student ride request
+  const handleAcceptRide = async (scheduleId: number, tripType: 'pickup' | 'dropoff') => {
+    setAcceptingId(scheduleId);
+    try {
+      const res = await fetch('/api/driver/accept-ride', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+        body: JSON.stringify({ scheduleId, tripType }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setActionSuccess(data.message || 'Ride accepted successfully!');
+        await fetchDriverData(selectedDate);
+        setTimeout(() => setActionSuccess(null), 4000);
+      }
+    } catch (err) {
+      console.error('Failed to accept ride:', err);
+    } finally {
+      setAcceptingId(null);
+    }
+  };
+
+  // Toggle Live GPS Location Sharing
+  const handleToggleTracking = async () => {
+    const nextState = !isSharing;
+    try {
+      const res = await fetch('/api/driver/toggle-tracking', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+        body: JSON.stringify({
+          isSharing: nextState,
+          activeTripId: selectedTripId,
+          latitude: currentCoords.lat,
+          longitude: currentCoords.lng,
+        }),
+      });
+
+      if (res.ok) {
+        setIsSharing(nextState);
+        setLocationStatus(nextState ? 'Sharing Live GPS' : 'Standby / Stopped');
+        fetchDriverData(selectedDate);
+      }
+    } catch (err) {
+      console.error('Failed to toggle tracking:', err);
+    }
+  };
+
+  // Simulate vehicle moving along route step-by-step
+  const handleSimulateStep = async () => {
+    try {
+      const res = await fetch('/api/driver/simulate-step', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+        body: JSON.stringify({
+          tripId: selectedTripId,
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.location) {
+          setCurrentCoords({
+            lat: data.location.latitude,
+            lng: data.location.longitude,
+          });
+          setIsSharing(true);
+        }
+        fetchDriverData(selectedDate);
+      }
+    } catch (err) {
+      console.error('Failed to simulate step:', err);
+    }
+  };
+
+  // Device GPS
+  const handleUseDeviceGps = () => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setCurrentCoords({ lat, lng });
+
+        await fetch('/api/driver/location', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-uniride-user': currentUser.uid,
+          },
+          body: JSON.stringify({
+            latitude: lat,
+            longitude: lng,
+            heading: pos.coords.heading || 0,
+            speed: pos.coords.speed || 30,
+            lastAddress: 'Live GPS from driver device',
+          }),
+        });
+
+        setIsSharing(true);
+        fetchDriverData(selectedDate);
+      },
+      (err) => {
+        console.warn('Geolocation error:', err.message);
+      }
+    );
+  };
+
+  const activeTrip = trips.find((t) => t.id === selectedTripId) || trips[0];
+
+  // Map markers for driver route
+  const mapMarkers: MapMarker[] = [
+    {
+      id: 'driver-pos',
+      lat: currentCoords.lat,
+      lng: currentCoords.lng,
+      type: 'driver',
+      title: `Your Van: ${vehicle?.model || 'Van'}`,
+      subtitle: vehicle?.registrationNumber || 'Van Plate',
+      badge: isSharing ? 'Live Moving' : 'Current Pos',
+      isSharing,
+    },
+    {
+      id: 'campus',
+      lat: campusCoords.lat,
+      lng: campusCoords.lng,
+      type: 'campus',
+      title: 'University Campus Gate',
+      subtitle: 'Main Dropoff / Pickup Hub',
+      badge: 'Campus Hub',
+    },
+  ];
+
+  if (activeTrip && activeTrip.stops) {
+    activeTrip.stops.forEach((stop) => {
+      const lat = stop.student.latitude || stop.student.lat;
+      const lng = stop.student.longitude || stop.student.lng;
+      if (lat && lng) {
+        mapMarkers.push({
+          id: `stop-${stop.assignmentId}`,
+          lat,
+          lng,
+          type: 'stop',
+          title: `Stop #${stop.stopOrder}: ${stop.student.name}`,
+          subtitle: `${stop.student.address} (${stop.student.area})`,
+          badge: `#${stop.stopOrder}`,
+        });
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-8 max-w-7xl mx-auto pb-12">
+      {/* Top Banner: Driver & Dedicated Vehicle Card */}
+      <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white rounded-2xl p-6 sm:p-8 shadow-xl border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div>
+          <div className="flex items-center gap-3 mb-3">
+            <span className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/20 text-emerald-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-emerald-500/30">
+              <Car className="w-4 h-4 text-emerald-400" />
+              Driver Transportation Terminal
+            </span>
+
+            {/* Availability Badge & Toggle */}
+            <button
+              onClick={handleToggleAvailability}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition border ${
+                isAvailable
+                  ? 'bg-emerald-500/30 text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/40'
+                  : 'bg-amber-500/30 text-amber-300 border-amber-400/50 hover:bg-amber-500/40'
+              }`}
+            >
+              <Power className="w-3.5 h-3.5" />
+              {isAvailable ? 'Status: Available for Rides' : 'Status: Offline / Break'}
+            </button>
+          </div>
+
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+            Driver {currentUser.fullName}
+          </h1>
+
+          <div className="text-slate-300 text-sm mt-2 flex flex-wrap items-center gap-4">
+            <span className="flex items-center gap-1.5">
+              <Shield className="w-4 h-4 text-indigo-400" /> License:{' '}
+              <strong className="text-white">{driverProfile?.licenseNumber || 'Active'}</strong>
+            </span>
+            <span>•</span>
+            <span className="flex items-center gap-1.5">
+              <Phone className="w-4 h-4 text-emerald-400" /> {driverProfile?.phone || currentUser.phone}
+            </span>
+            <span>•</span>
+            <span className="bg-slate-700/60 px-2.5 py-0.5 rounded-md font-mono text-xs text-indigo-200">
+              {vehicle?.model} ({vehicle?.registrationNumber}) - {vehicle?.capacity || 14} Seats
+            </span>
+          </div>
+        </div>
+
+        {/* GPS Control Box & Logout */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
+          <div className="p-4 bg-slate-950/70 border border-slate-700/80 rounded-2xl flex flex-col gap-3 min-w-[280px]">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-300">Live GPS Location Sharing</span>
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                  isSharing
+                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isSharing ? 'bg-emerald-400 animate-ping' : 'bg-slate-500'
+                  }`}
+                />
+                {locationStatus}
+              </span>
+            </div>
+
+            <button
+              onClick={handleToggleTracking}
+              className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md ${
+                isSharing
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              }`}
+            >
+              {isSharing ? (
+                <>
+                  <Square className="w-4 h-4" /> Stop Live GPS Sharing
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4" /> Start Live GPS Sharing
+                </>
+              )}
+            </button>
+
+            {/* Simulation / Geolocation buttons */}
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                onClick={handleSimulateStep}
+                title="Simulates driving movement for demonstration"
+                className="flex-1 py-1.5 px-2 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-500/30 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1"
+              >
+                <Sparkles className="w-3 h-3 text-indigo-400" />
+                Simulate Step
+              </button>
+              <button
+                onClick={handleUseDeviceGps}
+                title="Use device GPS"
+                className="flex-1 py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1"
+              >
+                <Navigation className="w-3 h-3 text-emerald-400" />
+                Device GPS
+              </button>
+            </div>
+          </div>
+
+          {onLogout && (
+            <button
+              onClick={onLogout}
+              className="p-3 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-semibold transition text-center"
+            >
+              Log Out
+            </button>
+          )}
+        </div>
+      </div>
+
+      {actionSuccess && (
+        <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold rounded-xl flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          {actionSuccess}
+        </div>
+      )}
+
+      {/* Date Bar & Refresh */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex items-center gap-3">
+          <Calendar className="w-5 h-5 text-slate-500" />
+          <span className="text-sm font-bold text-slate-800">Trip Schedule for:</span>
+          <input
+            type="date"
+            value={selectedDate}
+            onChange={(e) => setSelectedDate(e.target.value)}
+            className="px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-slate-50 text-slate-800"
+          />
+        </div>
+
+        <button
+          onClick={() => {
+            setRefreshing(true);
+            fetchDriverData(selectedDate);
+          }}
+          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          Refresh Trips & Student Requests
+        </button>
+      </div>
+
+      {/* INCOMING RIDE REQUESTS SECTION */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+        <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Inbox className="w-5 h-5 text-blue-600" />
+              Incoming Student Ride Requests ({incomingRequests.length})
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Students who booked transportation for {selectedDate}. Click "Accept Ride" to assign them to your van route.
+            </p>
+          </div>
+
+          <span className="text-xs font-semibold px-2.5 py-1 bg-blue-50 text-blue-700 rounded-full">
+            Van Capacity: {vehicle?.capacity || 14} Seats
+          </span>
+        </div>
+
+        {incomingRequests.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {incomingRequests.map((req) => (
+              <div
+                key={req.scheduleId}
+                className="p-4 bg-slate-50 hover:bg-slate-100/70 border border-slate-200 rounded-xl transition flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-sm text-slate-900">{req.studentName}</h4>
+                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.2 rounded bg-slate-200 text-slate-700">
+                      ID: {req.studentId || 'Student'}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-600 mt-1 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                    <span className="truncate">{req.pickupAddress}</span>
+                  </p>
+
+                  <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-slate-700">
+                    <span className="bg-blue-100 text-blue-800 px-2 py-0.5 rounded">
+                      Pickup: {req.pickupTiming}
+                    </span>
+                    <span className="bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded">
+                      Dropoff: {req.dropoffTiming}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+                  <a
+                    href={`tel:${req.studentPhone}`}
+                    className="p-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition"
+                    title="Call student"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                  </a>
+
+                  <div className="flex items-center gap-1.5 flex-1 justify-end">
+                    <button
+                      onClick={() => handleAcceptRide(req.scheduleId, 'pickup')}
+                      disabled={acceptingId === req.scheduleId}
+                      className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
+                    >
+                      {acceptingId === req.scheduleId ? 'Accepting...' : 'Accept Pickup'}
+                    </button>
+                    <button
+                      onClick={() => handleAcceptRide(req.scheduleId, 'dropoff')}
+                      disabled={acceptingId === req.scheduleId}
+                      className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
+                    >
+                      Accept Dropoff
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="py-8 text-center text-slate-400 text-xs italic">
+            No pending student ride requests for this date yet.
+          </div>
+        )}
+      </div>
+
+      {/* TRIP SELECTOR PILLS */}
+      <div className="space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Your Assigned Trips ({trips.length} Trips)
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {trips.map((t) => {
+            const isSelected = selectedTripId === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSelectedTripId(t.id)}
+                className={`p-4 rounded-xl border text-left transition flex flex-col justify-between gap-3 ${
+                  isSelected
+                    ? 'border-blue-600 bg-blue-50/70 shadow-sm ring-2 ring-blue-500/20'
+                    : 'border-slate-200 hover:border-slate-300 bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`text-xs font-extrabold uppercase px-2 py-0.5 rounded ${
+                      t.tripType === 'pickup'
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-indigo-100 text-indigo-800'
+                    }`}
+                  >
+                    {t.tripType.toUpperCase()}
+                  </span>
+                  <span className="text-xs font-bold text-slate-600 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    {t.timing}
+                  </span>
+                </div>
+
+                <div>
+                  <div className="text-base font-bold text-slate-900">
+                    {t.stops?.length || 0} Students Assigned
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    Van Capacity: {vehicle?.capacity || 14} Seats
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs font-semibold text-blue-600 pt-2 border-t border-slate-100">
+                  <span>View Route Details</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* TRIP DETAILS & INTERACTIVE ROUTE MAP */}
+      {activeTrip ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          {/* LEFT: Student Stop Manifest in Route Sequence */}
+          <div className="lg:col-span-6 space-y-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    <Users className="w-5 h-5 text-blue-600" />
+                    Route Stops & Student Manifest
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Stops are optimized in geographical pick-up sequence.
+                  </p>
+                </div>
+
+                <span className="px-3 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-bold font-mono">
+                  {activeTrip.stops?.length || 0} / {vehicle?.capacity || 14} Students
+                </span>
+              </div>
+
+              {activeTrip.stops && activeTrip.stops.length > 0 ? (
+                <div className="space-y-3">
+                  {activeTrip.stops.map((stop) => (
+                    <div
+                      key={stop.assignmentId}
+                      className="p-4 bg-slate-50 hover:bg-slate-100/80 rounded-xl border border-slate-200 transition flex items-start justify-between gap-4"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
+                          #{stop.stopOrder}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h4 className="font-bold text-slate-900 text-sm">{stop.student.name}</h4>
+                            {stop.student.gender && (
+                              <span className="text-[10px] font-semibold uppercase px-1.5 py-0.2 rounded bg-slate-200 text-slate-700">
+                                {stop.student.gender}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-medium text-slate-600 mt-1 flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                            {stop.student.address} ({stop.student.area})
+                          </p>
+                          <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                            ID: {stop.student.studentIdNumber || 'N/A'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <a
+                        href={`tel:${stop.student.phone}`}
+                        className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-xs shrink-0"
+                        title={`Call ${stop.student.name}`}
+                      >
+                        <Phone className="w-4 h-4" />
+                      </a>
+                    </div>
+                  ))}
+
+                  {/* University Campus Gate End Stop */}
+                  <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow">
+                      🏁
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-indigo-950 text-sm">University Main Gate</h4>
+                      <p className="text-xs text-indigo-700">Destination for pickup trip</p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-12 text-center text-slate-400 text-sm">
+                  No students assigned to this trip yet. Accept incoming requests above.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* RIGHT: Live Route Map */}
+          <div className="lg:col-span-6 space-y-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Compass className="w-5 h-5 text-indigo-600" />
+                  Route Navigation & Van Position
+                </h3>
+                <span className="text-xs text-slate-500">
+                  {isSharing ? 'Live GPS Active' : 'Standby'}
+                </span>
+              </div>
+
+              <TransportationMap
+                markers={mapMarkers}
+                showRouteLine={true}
+                className="h-[460px] w-full rounded-xl overflow-hidden border border-slate-200"
+              />
+
+              <div className="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs text-slate-600">
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-full bg-slate-900 border-2 border-emerald-400 inline-block" />
+                  <span>Your Van</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-full bg-blue-600 inline-block" />
+                  <span>Student Stops (#1, #2...)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-md bg-indigo-600 inline-block" />
+                  <span>University Campus</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
+          <Car className="w-12 h-12 text-slate-300 mx-auto mb-3" />
+          <h3 className="text-base font-bold text-slate-700">No active trips for {selectedDate}</h3>
+          <p className="text-xs text-slate-500 mt-1">
+            Accept incoming student ride requests from the section above to generate your trip routes.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};

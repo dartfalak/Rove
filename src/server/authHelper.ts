@@ -1,0 +1,39 @@
+import crypto from 'crypto';
+
+const SECRET = process.env.AUTH_SECRET || 'uniride-secure-session-key-2026';
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  if (!storedHash || !storedHash.includes(':')) {
+    // Fallback for simple legacy or plain password comparison
+    return password === storedHash;
+  }
+  const [salt, hash] = storedHash.split(':');
+  const verifyHash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(verifyHash, 'hex'));
+}
+
+export function createToken(payload: { id: number; uid: string; email: string; role: string }): string {
+  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
+  return `${data}.${signature}`;
+}
+
+export function verifyToken(token: string): { id: number; uid: string; email: string; role: string } | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [data, signature] = parts;
+    const expectedSig = crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
+    if (signature !== expectedSig) return null;
+    const jsonStr = Buffer.from(data, 'base64url').toString('utf8');
+    return JSON.parse(jsonStr);
+  } catch (err) {
+    return null;
+  }
+}

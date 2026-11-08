@@ -1,0 +1,1153 @@
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import * as dotenv from 'dotenv';
+import { db } from './src/db/index.ts';
+import {
+  dailySchedules,
+  driverAssignments,
+  driverLocations,
+  driverProfiles,
+  studentProfiles,
+  trips,
+  users,
+  vehicles,
+} from './src/db/schema.ts';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import {
+  authenticateUser,
+  AuthRequest,
+  requireDriver,
+  requireStudent,
+} from './src/middleware/auth.ts';
+import { seedDatabaseIfEmpty } from './src/db/seed.ts';
+import {
+  calculateDistanceKm,
+  runIntelligentAssignment,
+  UNIVERSITY_COORDS,
+} from './src/server/assignmentAlgorithm.ts';
+import {
+  createToken,
+  hashPassword,
+  verifyPassword,
+} from './src/server/authHelper.ts';
+import { reverseGeocode, searchLocations } from './src/server/locationService.ts';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json());
+
+// Seed core drivers/admin if empty on startup (no dummy students)
+seedDatabaseIfEmpty().catch(console.error);
+
+// ==========================================
+// REAL LOCATION API PROXY
+// ==========================================
+
+// Autocomplete location suggestions while typing
+app.get('/api/locations/autocomplete', async (req, res) => {
+  try {
+    const query = req.query.q as string;
+    if (!query) {
+      return res.json([]);
+    }
+    const results = await searchLocations(query);
+    res.json(results);
+  } catch (err: any) {
+    console.error('Location search error:', err);
+    res.status(500).json({ error: 'Location search failed' });
+  }
+});
+
+// Reverse geocode lat/lng to address
+app.get('/api/locations/reverse', async (req, res) => {
+  try {
+    const lat = parseFloat(req.query.lat as string);
+    const lng = parseFloat(req.query.lng as string);
+    if (isNaN(lat) || isNaN(lng)) {
+      return res.status(400).json({ error: 'Invalid coordinates' });
+    }
+    const result = await reverseGeocode(lat, lng);
+    res.json(result);
+  } catch (err: any) {
+    console.error('Reverse geocode error:', err);
+    res.status(500).json({ error: 'Reverse geocode failed' });
+  }
+});
+
+// ==========================================
+// AUTHENTICATION API (STUDENTS & DRIVERS)
+// ==========================================
+
+// Get current user session
+app.get('/api/auth/me', authenticateUser, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    let profileData: any = null;
+    let vehicleData: any = null;
+
+    if (user.role === 'student') {
+      const student = await db
+        .select()
+        .from(studentProfiles)
+        .where(eq(studentProfiles.userId, user.id));
+      profileData = student[0] || null;
+    } else if (user.role === 'driver') {
+      const driver = await db
+        .select()
+        .from(driverProfiles)
+        .where(eq(driverProfiles.userId, user.id));
+      profileData = driver[0] || null;
+
+      if (profileData) {
+        const vehicle = await db
+          .select()
+          .from(vehicles)
+          .where(eq(vehicles.driverId, profileData.id));
+        vehicleData = vehicle[0] || null;
+      }
+    }
+
+    res.json({
+      user: {
+        id: user.id,
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        role: user.role,
+        avatarUrl: user.avatarUrl,
+      },
+      profile: profileData,
+      vehicle: vehicleData,
+    });
+  } catch (err: any) {
+    console.error('Error fetching current user:', err);
+    res.status(500).json({ error: 'Failed to retrieve profile' });
+  }
+});
+
+// Student Sign-Up
+app.post('/api/auth/student/register', async (req, res) => {
+  try {
+    const {
+      fullName,
+      email,
+      password,
+      phone,
+      studentIdNumber,
+      gender,
+      homeAddress,
+      pickupArea,
+      latitude,
+      longitude,
+    } = req.body;
+
+    if (!fullName || !email || !password || !studentIdNumber) {
+      return res
+        .status(400)
+        .json({ error: 'Full name, email, password, and Student ID are required.' });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+
+    // Check if user already exists
+    const existing = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email.toLowerCase().trim()));
+
+    if (existing.length > 0) {
+      return res.status(400).json({ error: 'An account with this email already exists.' });
+    }
+
+    const uid = 'student-' + Date.now();
+    const passwordHash = hashPassword(password);
+
+    const [newUser] = await db
+      .insert(users)
+      .values({
+        uid,
+        email: email.toLowerCase().trim(),
+        fullName: fullName.trim(),
+        phone: phone || '',
+        role: 'student',
+        passwordHash,
+      })
+      .returning();
+
+    const [newProfile] = await db
+      .insert(studentProfiles)
+      .values({
+        userId: newUser.id,
+        studentIdNumber: studentIdNumber.trim(),
+        gender: gender || 'female',
+        homeAddress: homeAddress || 'University Hostel',
+        pickupArea: pickupArea || 'Islamabad',
+        latitude: latitude ? Number(latitude) : 33.6844,
+        longitude: longitude ? Number(longitude) : 73.0479,
+      })
+      .returning();
+
+    const token = createToken({
+      id: newUser.id,
+      uid: newUser.uid,
+      email: newUser.email,
+      role: newUser.role,
+    });
+
+    res.json({
+      message: 'Student account registered successfully.',
+      token,
+      user: {
+        id: newUser.id,
+        uid: newUser.uid,
+        email: newUser.email,
+        fullName: newUser.fullName,
+        phone: newUser.phone,
+        role: newUser.role,
+      },
+      profile: newProfile,
+    });
+  } catch (err: any) {
+    console.error('Student registration error:', err);
+    res.status(500).json({ error: 'Registration failed. Please check inputs and try again.' });
+  }
+});
+
+// Student Login
+app.post('/api/auth/student/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required.' });
+    }
+
+    const foundUsers = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email.toLowerCase().trim()));
+
+    if (foundUsers.length === 0) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    const user = foundUsers[0];
+    if (user.role !== 'student') {
+      return res
+        .status(403)
+        .json({ error: 'This account is not registered as a Student. Please use the Driver login.' });
+    }
+
+    const isMatch = verifyPassword(password, user.passwordHash || '');
+    if (!isMatch) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    const studentRecord = await db
+      .select()
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, user.id));
+
+    const token = createToken({
+      id: user.id,
+      uid: user.uid,
+      email: user.email,
+      role: user.role,
+    });
+
+    res.json({
+      message: 'Student login successful.',
+      token,
+      user: {
+        id: user.id,
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        role: user.role,
+      },
+      profile: studentRecord[0] || null,
+    });
+  } catch (err: any) {
+    console.error('Student login error:', err);
+    res.status(500).json({ error: 'Login failed. Please try again.' });
+  }
+});
+
+// Driver Sign-Up
+app.post('/api/auth/driver/register', async (req, res) => {
+  try {
+    const {
+      fullName,
+      email,
+      password,
+      phone,
+      licenseNumber,
+      vehicleModel,
+      registrationNumber,
+      vehicleColor,
+      vehicleCapacity,
+    } = req.body;
+
+    if (!fullName || !email || !password || !licenseNumber || !registrationNumber) {
+      return res.status(400).json({
+        error: 'Full name, email, password, license, and vehicle registration are required.',
+      });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+
+    const existing = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email.toLowerCase().trim()));
+
+    if (existing.length > 0) {
+      return res.status(400).json({ error: 'An account with this email already exists.' });
+    }
+
+    const uid = 'driver-' + Date.now();
+    const passwordHash = hashPassword(password);
+
+    const [newUser] = await db
+      .insert(users)
+      .values({
+        uid,
+        email: email.toLowerCase().trim(),
+        fullName: fullName.trim(),
+        phone: phone || '',
+        role: 'driver',
+        passwordHash,
+      })
+      .returning();
+
+    const [newDriverProfile] = await db
+      .insert(driverProfiles)
+      .values({
+        userId: newUser.id,
+        licenseNumber: licenseNumber.trim(),
+        phone: phone || '',
+        status: 'active',
+        isAvailable: true,
+      })
+      .returning();
+
+    const [newVehicle] = await db
+      .insert(vehicles)
+      .values({
+        driverId: newDriverProfile.id,
+        registrationNumber: registrationNumber.toUpperCase().trim(),
+        model: vehicleModel || 'Toyota HiAce Van',
+        color: vehicleColor || 'White',
+        capacity: Number(vehicleCapacity) || 14,
+      })
+      .returning();
+
+    // Initialize location record
+    await db.insert(driverLocations).values({
+      driverId: newDriverProfile.id,
+      latitude: 33.6844,
+      longitude: 73.0479,
+      heading: 0,
+      speed: 0,
+      isSharing: false,
+      lastAddress: 'Terminal Standby',
+    });
+
+    const token = createToken({
+      id: newUser.id,
+      uid: newUser.uid,
+      email: newUser.email,
+      role: newUser.role,
+    });
+
+    res.json({
+      message: 'Driver account and vehicle registered successfully.',
+      token,
+      user: {
+        id: newUser.id,
+        uid: newUser.uid,
+        email: newUser.email,
+        fullName: newUser.fullName,
+        phone: newUser.phone,
+        role: newUser.role,
+      },
+      profile: newDriverProfile,
+      vehicle: newVehicle,
+    });
+  } catch (err: any) {
+    console.error('Driver registration error:', err);
+    res.status(500).json({ error: 'Driver registration failed. Check inputs.' });
+  }
+});
+
+// Driver Login
+app.post('/api/auth/driver/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required.' });
+    }
+
+    const foundUsers = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email.toLowerCase().trim()));
+
+    if (foundUsers.length === 0) {
+      return res.status(401).json({ error: 'Invalid driver email or password.' });
+    }
+
+    const user = foundUsers[0];
+    if (user.role !== 'driver') {
+      return res
+        .status(403)
+        .json({ error: 'This account is not registered as a Driver. Please use the Student login.' });
+    }
+
+    const isMatch = verifyPassword(password, user.passwordHash || '');
+    if (!isMatch) {
+      return res.status(401).json({ error: 'Invalid driver email or password.' });
+    }
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+
+    let vehicleData = null;
+    if (driverRecord.length > 0) {
+      const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driverRecord[0].id));
+      vehicleData = v[0] || null;
+    }
+
+    const token = createToken({
+      id: user.id,
+      uid: user.uid,
+      email: user.email,
+      role: user.role,
+    });
+
+    res.json({
+      message: 'Driver login successful.',
+      token,
+      user: {
+        id: user.id,
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        role: user.role,
+      },
+      profile: driverRecord[0] || null,
+      vehicle: vehicleData,
+    });
+  } catch (err: any) {
+    console.error('Driver login error:', err);
+    res.status(500).json({ error: 'Login failed. Please try again.' });
+  }
+});
+
+// ==========================================
+// STUDENT EXPERIENCE API
+// ==========================================
+
+// Student Dashboard: get student's ride requests, current schedule, and assigned driver with live tracking
+app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
+
+    const studentRecord = await db
+      .select()
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, user.id));
+
+    if (studentRecord.length === 0) {
+      return res.status(404).json({ error: 'Student profile not found.' });
+    }
+
+    const student = studentRecord[0];
+
+    // Find schedule for this date
+    const scheduleRecords = await db
+      .select()
+      .from(dailySchedules)
+      .where(
+        and(
+          eq(dailySchedules.studentId, student.id),
+          eq(dailySchedules.scheduleDate, dateStr)
+        )
+      );
+
+    const currentSchedule = scheduleRecords[0] || null;
+
+    // Also get all scheduled dates for this student (history / upcoming)
+    const allStudentRides = await db
+      .select()
+      .from(dailySchedules)
+      .where(eq(dailySchedules.studentId, student.id))
+      .orderBy(desc(dailySchedules.scheduleDate))
+      .limit(10);
+
+    let assignedPickupTrip: any = null;
+    let assignedDropoffTrip: any = null;
+
+    if (currentSchedule) {
+      const assignments = await db
+        .select({
+          assignment: driverAssignments,
+          trip: trips,
+          driver: driverProfiles,
+          driverUser: users,
+          vehicle: vehicles,
+          driverLocation: driverLocations,
+        })
+        .from(driverAssignments)
+        .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+        .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
+        .innerJoin(users, eq(users.id, driverProfiles.userId))
+        .leftJoin(vehicles, eq(vehicles.id, trips.vehicleId))
+        .leftJoin(driverLocations, eq(driverLocations.driverId, driverProfiles.id))
+        .where(eq(driverAssignments.scheduleId, currentSchedule.id));
+
+      for (const item of assignments) {
+        let etaMinutes = 15;
+        let distanceKm = 3.5;
+        if (item.driverLocation && item.driverLocation.isSharing) {
+          distanceKm = Number(
+            calculateDistanceKm(
+              item.driverLocation.latitude,
+              item.driverLocation.longitude,
+              currentSchedule.pickupLat,
+              currentSchedule.pickupLng
+            ).toFixed(1)
+          );
+          etaMinutes = Math.max(3, Math.round((distanceKm / 25) * 60) + 2);
+        }
+
+        const formattedTrip = {
+          tripId: item.trip.id,
+          tripType: item.trip.tripType,
+          timing: item.trip.timing,
+          status: item.trip.status,
+          stopOrder: item.assignment.stopOrder,
+          assignmentStatus: item.assignment.status,
+          driver: {
+            id: item.driver.id,
+            name: item.driverUser.fullName,
+            phone: item.driver.phone,
+            license: item.driver.licenseNumber,
+          },
+          vehicle: item.vehicle
+            ? {
+                model: item.vehicle.model,
+                regNumber: item.vehicle.registrationNumber,
+                color: item.vehicle.color,
+                capacity: item.vehicle.capacity,
+              }
+            : null,
+          liveTracking: item.driverLocation
+            ? {
+                latitude: item.driverLocation.latitude,
+                longitude: item.driverLocation.longitude,
+                heading: item.driverLocation.heading,
+                speed: item.driverLocation.speed,
+                isSharing: item.driverLocation.isSharing,
+                lastAddress: item.driverLocation.lastAddress,
+                updatedAt: item.driverLocation.updatedAt,
+                etaMinutes,
+                distanceKm,
+              }
+            : null,
+        };
+
+        if (item.trip.tripType === 'pickup') {
+          assignedPickupTrip = formattedTrip;
+        } else {
+          assignedDropoffTrip = formattedTrip;
+        }
+      }
+    }
+
+    res.json({
+      student,
+      date: dateStr,
+      schedule: currentSchedule,
+      allRides: allStudentRides,
+      assignedPickupTrip,
+      assignedDropoffTrip,
+      universityCampus: UNIVERSITY_COORDS,
+    });
+  } catch (err: any) {
+    console.error('Student dashboard error:', err);
+    res.status(500).json({ error: 'Failed to retrieve student dashboard' });
+  }
+});
+
+// Student Request / Schedule Ride with real pickup and destination
+app.post('/api/student/request-ride', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const {
+      scheduleDate,
+      pickupTiming,
+      dropoffTiming,
+      pickupAddress,
+      pickupArea,
+      pickupLat,
+      pickupLng,
+      destinationAddress,
+      destinationLat,
+      destinationLng,
+    } = req.body;
+
+    const studentRecord = await db
+      .select()
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, user.id));
+
+    if (studentRecord.length === 0) {
+      return res.status(404).json({ error: 'Student profile not found.' });
+    }
+
+    const student = studentRecord[0];
+    const targetDate = scheduleDate || new Date().toISOString().split('T')[0];
+
+    const pLat = Number(pickupLat) || student.latitude || 33.693;
+    const pLng = Number(pickupLng) || student.longitude || 73.008;
+    const dLat = Number(destinationLat) || UNIVERSITY_COORDS.lat;
+    const dLng = Number(destinationLng) || UNIVERSITY_COORDS.lng;
+
+    // Check existing
+    const existing = await db
+      .select()
+      .from(dailySchedules)
+      .where(
+        and(
+          eq(dailySchedules.studentId, student.id),
+          eq(dailySchedules.scheduleDate, targetDate)
+        )
+      );
+
+    let savedSchedule;
+
+    if (existing.length > 0) {
+      const [updated] = await db
+        .update(dailySchedules)
+        .set({
+          pickupTiming: pickupTiming || existing[0].pickupTiming,
+          dropoffTiming: dropoffTiming || existing[0].dropoffTiming,
+          pickupAddress: pickupAddress || existing[0].pickupAddress,
+          pickupArea: pickupArea || existing[0].pickupArea,
+          pickupLat: pLat,
+          pickupLng: pLng,
+          destinationAddress: destinationAddress || existing[0].destinationAddress,
+          destinationLat: dLat,
+          destinationLng: dLng,
+          status: 'scheduled',
+          updatedAt: new Date(),
+        })
+        .where(eq(dailySchedules.id, existing[0].id))
+        .returning();
+      savedSchedule = updated;
+    } else {
+      const [inserted] = await db
+        .insert(dailySchedules)
+        .values({
+          studentId: student.id,
+          scheduleDate: targetDate,
+          pickupTiming: pickupTiming || '8:00 AM',
+          dropoffTiming: dropoffTiming || '3:00 PM',
+          pickupAddress: pickupAddress || student.homeAddress,
+          pickupArea: pickupArea || student.pickupArea,
+          pickupLat: pLat,
+          pickupLng: pLng,
+          destinationAddress: destinationAddress || 'Main University Campus Gate',
+          destinationLat: dLat,
+          destinationLng: dLng,
+          status: 'scheduled',
+        })
+        .returning();
+      savedSchedule = inserted;
+    }
+
+    // Update student's default location if customized
+    await db
+      .update(studentProfiles)
+      .set({
+        homeAddress: pickupAddress || student.homeAddress,
+        pickupArea: pickupArea || student.pickupArea,
+        latitude: pLat,
+        longitude: pLng,
+        updatedAt: new Date(),
+      })
+      .where(eq(studentProfiles.id, student.id));
+
+    // Run assignment for the target date so student is routed
+    await runIntelligentAssignment(targetDate);
+
+    res.json({
+      message: 'Ride scheduled successfully and van assigned.',
+      schedule: savedSchedule,
+    });
+  } catch (err: any) {
+    console.error('Request ride error:', err);
+    res.status(500).json({ error: 'Failed to request ride' });
+  }
+});
+
+// Student Cancel Ride
+app.delete('/api/student/ride/:id', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const scheduleId = Number(req.params.id);
+
+    const studentRecord = await db
+      .select()
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, user.id));
+
+    if (studentRecord.length === 0) {
+      return res.status(404).json({ error: 'Student not found.' });
+    }
+
+    // Delete schedule
+    await db
+      .delete(dailySchedules)
+      .where(
+        and(
+          eq(dailySchedules.id, scheduleId),
+          eq(dailySchedules.studentId, studentRecord[0].id)
+        )
+      );
+
+    res.json({ message: 'Ride cancelled successfully.' });
+  } catch (err: any) {
+    console.error('Cancel ride error:', err);
+    res.status(500).json({ error: 'Failed to cancel ride' });
+  }
+});
+
+// ==========================================
+// DRIVER EXPERIENCE API
+// ==========================================
+
+// Driver Dashboard: availability, assigned trips, incoming ride requests, and vehicle info
+app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
+
+    const driverRecord = await db
+      .select({
+        driver: driverProfiles,
+        vehicle: vehicles,
+        location: driverLocations,
+      })
+      .from(driverProfiles)
+      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+      .leftJoin(driverLocations, eq(driverLocations.driverId, driverProfiles.id))
+      .where(eq(driverProfiles.userId, user.id));
+
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver profile not found.' });
+    }
+
+    const { driver, vehicle, location } = driverRecord[0];
+
+    // Fetch assigned trips for this driver
+    const driverTrips = await db
+      .select()
+      .from(trips)
+      .where(and(eq(trips.driverId, driver.id), eq(trips.tripDate, dateStr)));
+
+    const tripsWithStudents = [];
+    for (const trip of driverTrips) {
+      const stops = await db
+        .select({
+          assignment: driverAssignments,
+          student: studentProfiles,
+          studentUser: users,
+          schedule: dailySchedules,
+        })
+        .from(driverAssignments)
+        .innerJoin(studentProfiles, eq(studentProfiles.id, driverAssignments.studentId))
+        .innerJoin(users, eq(users.id, studentProfiles.userId))
+        .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
+        .where(eq(driverAssignments.tripId, trip.id))
+        .orderBy(driverAssignments.stopOrder);
+
+      tripsWithStudents.push({
+        ...trip,
+        stops: stops.map((s) => ({
+          assignmentId: s.assignment.id,
+          stopOrder: s.assignment.stopOrder,
+          status: s.assignment.status,
+          student: {
+            id: s.student.id,
+            name: s.studentUser.fullName,
+            phone: s.studentUser.phone,
+            studentIdNumber: s.student.studentIdNumber,
+            gender: s.student.gender,
+            address: s.schedule.pickupAddress,
+            area: s.schedule.pickupArea,
+            destination: s.schedule.destinationAddress,
+            latitude: s.schedule.pickupLat,
+            longitude: s.schedule.pickupLng,
+          },
+        })),
+      });
+    }
+
+    // Incoming student ride requests for this date
+    // (Students who requested transportation on this date)
+    const incomingRequests = await db
+      .select({
+        schedule: dailySchedules,
+        student: studentProfiles,
+        studentUser: users,
+      })
+      .from(dailySchedules)
+      .innerJoin(studentProfiles, eq(studentProfiles.id, dailySchedules.studentId))
+      .innerJoin(users, eq(users.id, studentProfiles.userId))
+      .where(eq(dailySchedules.scheduleDate, dateStr))
+      .orderBy(desc(dailySchedules.createdAt))
+      .limit(20);
+
+    res.json({
+      driver,
+      vehicle,
+      liveLocation: location,
+      trips: tripsWithStudents,
+      incomingRequests: incomingRequests.map((r) => ({
+        scheduleId: r.schedule.id,
+        date: r.schedule.scheduleDate,
+        pickupTiming: r.schedule.pickupTiming,
+        dropoffTiming: r.schedule.dropoffTiming,
+        pickupAddress: r.schedule.pickupAddress,
+        pickupArea: r.schedule.pickupArea,
+        destinationAddress: r.schedule.destinationAddress,
+        studentName: r.studentUser.fullName,
+        studentPhone: r.studentUser.phone,
+        studentId: r.student.studentIdNumber,
+        gender: r.student.gender,
+        status: r.schedule.status,
+      })),
+      universityCampus: UNIVERSITY_COORDS,
+      date: dateStr,
+    });
+  } catch (err: any) {
+    console.error('Driver dashboard error:', err);
+    res.status(500).json({ error: 'Failed to retrieve driver dashboard' });
+  }
+});
+
+// Toggle Driver Availability
+app.post('/api/driver/toggle-availability', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { isAvailable } = req.body;
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver profile not found' });
+    }
+
+    const [updated] = await db
+      .update(driverProfiles)
+      .set({ isAvailable: Boolean(isAvailable) })
+      .where(eq(driverProfiles.id, driverRecord[0].id))
+      .returning();
+
+    res.json({
+      message: `Availability updated to ${isAvailable ? 'Available for Rides' : 'Offline / On Break'}`,
+      driver: updated,
+    });
+  } catch (err: any) {
+    console.error('Toggle availability error:', err);
+    res.status(500).json({ error: 'Failed to update availability' });
+  }
+});
+
+// Accept a student ride request directly
+app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { scheduleId, tripType } = req.body;
+
+    const driverRecord = await db
+      .select({ driver: driverProfiles, vehicle: vehicles })
+      .from(driverProfiles)
+      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+      .where(eq(driverProfiles.userId, user.id));
+
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver not found' });
+    }
+
+    const { driver, vehicle } = driverRecord[0];
+
+    const schedule = await db
+      .select()
+      .from(dailySchedules)
+      .where(eq(dailySchedules.id, Number(scheduleId)));
+
+    if (schedule.length === 0) {
+      return res.status(404).json({ error: 'Ride request not found' });
+    }
+
+    const sched = schedule[0];
+    const timing = tripType === 'dropoff' ? sched.dropoffTiming : sched.pickupTiming;
+    const type = tripType || 'pickup';
+
+    // Find or create trip for this driver at this timing
+    let trip = await db
+      .select()
+      .from(trips)
+      .where(
+        and(
+          eq(trips.driverId, driver.id),
+          eq(trips.tripDate, sched.scheduleDate),
+          eq(trips.tripType, type),
+          eq(trips.timing, timing)
+        )
+      );
+
+    let activeTripRecord = trip[0];
+    if (!activeTripRecord) {
+      const [newT] = await db
+        .insert(trips)
+        .values({
+          tripDate: sched.scheduleDate,
+          tripType: type,
+          timing,
+          driverId: driver.id,
+          vehicleId: vehicle?.id || null,
+          status: 'scheduled',
+        })
+        .returning();
+      activeTripRecord = newT;
+    }
+
+    // Add assignment
+    await db.insert(driverAssignments).values({
+      tripId: activeTripRecord.id,
+      scheduleId: sched.id,
+      studentId: sched.studentId,
+      status: 'accepted',
+    });
+
+    res.json({
+      message: `Ride accepted and added to your ${timing} ${type} trip.`,
+      trip: activeTripRecord,
+    });
+  } catch (err: any) {
+    console.error('Accept ride error:', err);
+    res.status(500).json({ error: 'Failed to accept ride' });
+  }
+});
+
+// Toggle driver live GPS location sharing
+app.post('/api/driver/toggle-tracking', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { isSharing, activeTripId, latitude, longitude } = req.body;
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver not found' });
+    }
+
+    const driver = driverRecord[0];
+
+    const existingLoc = await db
+      .select()
+      .from(driverLocations)
+      .where(eq(driverLocations.driverId, driver.id));
+
+    let updatedLocation;
+
+    if (existingLoc.length > 0) {
+      const [loc] = await db
+        .update(driverLocations)
+        .set({
+          isSharing: Boolean(isSharing),
+          activeTripId: activeTripId || existingLoc[0].activeTripId,
+          latitude: latitude !== undefined ? Number(latitude) : existingLoc[0].latitude,
+          longitude: longitude !== undefined ? Number(longitude) : existingLoc[0].longitude,
+          speed: isSharing ? 32 : 0,
+          updatedAt: new Date(),
+        })
+        .where(eq(driverLocations.driverId, driver.id))
+        .returning();
+      updatedLocation = loc;
+    } else {
+      const [loc] = await db
+        .insert(driverLocations)
+        .values({
+          driverId: driver.id,
+          isSharing: Boolean(isSharing),
+          activeTripId: activeTripId || null,
+          latitude: latitude !== undefined ? Number(latitude) : 33.6844,
+          longitude: longitude !== undefined ? Number(longitude) : 73.0479,
+          speed: isSharing ? 30 : 0,
+        })
+        .returning();
+      updatedLocation = loc;
+    }
+
+    if (activeTripId) {
+      await db
+        .update(trips)
+        .set({
+          status: isSharing ? 'on_the_way' : 'scheduled',
+          startedAt: isSharing ? new Date() : undefined,
+        })
+        .where(eq(trips.id, activeTripId));
+    }
+
+    res.json({
+      message: isSharing ? 'Live GPS tracking started' : 'Live GPS tracking stopped',
+      location: updatedLocation,
+    });
+  } catch (err: any) {
+    console.error('Error toggling driver tracking:', err);
+    res.status(500).json({ error: 'Failed to toggle location sharing' });
+  }
+});
+
+// Update driver GPS coordinates
+app.post('/api/driver/location', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { latitude, longitude, heading, speed, lastAddress } = req.body;
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver not found' });
+    }
+
+    const driver = driverRecord[0];
+
+    const [updated] = await db
+      .update(driverLocations)
+      .set({
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        heading: heading !== undefined ? Number(heading) : undefined,
+        speed: speed !== undefined ? Number(speed) : undefined,
+        lastAddress: lastAddress || undefined,
+        updatedAt: new Date(),
+      })
+      .where(eq(driverLocations.driverId, driver.id))
+      .returning();
+
+    res.json({ success: true, location: updated });
+  } catch (err: any) {
+    console.error('Error updating driver location:', err);
+    res.status(500).json({ error: 'Failed to update location' });
+  }
+});
+
+// Driver Simulation Step
+app.post('/api/driver/simulate-step', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { tripId } = req.body;
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver not found' });
+    }
+
+    const driver = driverRecord[0];
+
+    const currentLoc = await db
+      .select()
+      .from(driverLocations)
+      .where(eq(driverLocations.driverId, driver.id));
+
+    if (currentLoc.length === 0) {
+      return res.status(400).json({ error: 'Driver location record not found' });
+    }
+
+    const cur = currentLoc[0];
+    const targetLat = UNIVERSITY_COORDS.lat;
+    const targetLng = UNIVERSITY_COORDS.lng;
+
+    const newLat = cur.latitude + (targetLat - cur.latitude) * 0.15 + (Math.random() - 0.5) * 0.001;
+    const newLng = cur.longitude + (targetLng - cur.longitude) * 0.15 + (Math.random() - 0.5) * 0.001;
+
+    const [updated] = await db
+      .update(driverLocations)
+      .set({
+        latitude: newLat,
+        longitude: newLng,
+        isSharing: true,
+        speed: 35 + Math.round(Math.random() * 8),
+        heading: 90,
+        lastAddress: 'En route to student stop',
+        updatedAt: new Date(),
+      })
+      .where(eq(driverLocations.driverId, driver.id))
+      .returning();
+
+    res.json({ success: true, location: updated });
+  } catch (err: any) {
+    console.error('Simulation error:', err);
+    res.status(500).json({ error: 'Simulation failed' });
+  }
+});
+
+// ==========================================
+// VITE DEV / PRODUCTION MIDDLEWARE
+// ==========================================
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(path.resolve(__dirname, 'dist')));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+    });
+  }
+
+  app.listen(PORT, () => {
+    console.log(`UniRide server running on port ${PORT}`);
+  });
+}
+
+startServer();

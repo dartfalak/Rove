@@ -1,0 +1,539 @@
+import React, { useState } from 'react';
+import {
+  Car,
+  GraduationCap,
+  ArrowRight,
+  ArrowLeft,
+  Lock,
+  Mail,
+  User as UserIcon,
+  Phone,
+  Shield,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Sparkles,
+  MapPin,
+} from 'lucide-react';
+import { User } from '../types.ts';
+import { LocationSearchInput, SelectedLocation } from './LocationSearchInput.tsx';
+
+interface WelcomeAuthProps {
+  onAuthSuccess: (token: string, user: User) => void;
+}
+
+export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
+  const [selectedRole, setSelectedRole] = useState<'student' | 'driver' | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+
+  // Loading & Error states
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Student Form State
+  const [studentForm, setStudentForm] = useState({
+    fullName: '',
+    email: '',
+    password: '',
+    phone: '',
+    studentIdNumber: '',
+    gender: 'female',
+    homeAddress: '',
+    pickupArea: 'Sector F-10',
+    latitude: 33.693,
+    longitude: 73.008,
+  });
+
+  // Driver Form State
+  const [driverForm, setDriverForm] = useState({
+    fullName: '',
+    email: '',
+    password: '',
+    phone: '',
+    licenseNumber: '',
+    vehicleModel: 'Toyota HiAce Grand Cabin',
+    registrationNumber: '',
+    vehicleColor: 'White',
+    vehicleCapacity: 14,
+  });
+
+  // Handle Student Login / Register
+  const handleStudentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setErrorMsg(null);
+
+    const endpoint =
+      authMode === 'login' ? '/api/auth/student/login' : '/api/auth/student/register';
+    const payload =
+      authMode === 'login'
+        ? { email: studentForm.email, password: studentForm.password }
+        : studentForm;
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Authentication failed');
+      }
+
+      onAuthSuccess(data.token, data.user);
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Handle Driver Login / Register
+  const handleDriverSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setErrorMsg(null);
+
+    const endpoint =
+      authMode === 'login' ? '/api/auth/driver/login' : '/api/auth/driver/register';
+    const payload =
+      authMode === 'login'
+        ? { email: driverForm.email, password: driverForm.password }
+        : driverForm;
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Authentication failed');
+      }
+
+      onAuthSuccess(data.token, data.user);
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-950 to-indigo-950 text-slate-100 flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8">
+      {/* BRAND HEADER */}
+      <div className="text-center max-w-xl mx-auto mb-8 space-y-3">
+        <div className="inline-flex items-center gap-2.5 px-4 py-1.5 bg-blue-500/10 border border-blue-500/20 rounded-full text-blue-400 text-xs font-bold uppercase tracking-wider">
+          <Car className="w-4 h-4 text-blue-400" />
+          University Transportation Platform
+        </div>
+        <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
+          Uni<span className="text-blue-500">Ride</span>
+        </h1>
+        <p className="text-slate-400 text-sm sm:text-base">
+          Automated university pick & drop scheduling, smart driver assignments, and live GPS tracking.
+        </p>
+      </div>
+
+      {/* STAGE 1: ROLE SELECTION WELCOME SCREEN */}
+      {!selectedRole && (
+        <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-2 gap-6 animate-in fade-in zoom-in-95 duration-200">
+          {/* STUDENT EXPERIENCE CARD */}
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedRole('student');
+              setAuthMode('login');
+              setErrorMsg(null);
+            }}
+            className="group relative bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 flex flex-col justify-between"
+          >
+            <div>
+              <div className="w-14 h-14 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
+                <GraduationCap className="w-7 h-7" />
+              </div>
+              <div className="text-xs font-bold uppercase tracking-wider text-blue-400 mb-1">
+                Student Portal
+              </div>
+              <h2 className="text-2xl font-black text-white group-hover:text-blue-400 transition">
+                Continue as Student
+              </h2>
+              <p className="text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
+                Schedule your daily morning pickups and afternoon drop-offs, select pickup locations with real-time address search, and track your assigned driver on the live map.
+              </p>
+            </div>
+
+            <div className="mt-8 pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs font-bold text-blue-400">
+              <span>Sign In or Register</span>
+              <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition" />
+            </div>
+          </button>
+
+          {/* DRIVER EXPERIENCE CARD */}
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedRole('driver');
+              setAuthMode('login');
+              setErrorMsg(null);
+            }}
+            className="group relative bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 flex flex-col justify-between"
+          >
+            <div>
+              <div className="w-14 h-14 rounded-2xl bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
+                <Car className="w-7 h-7" />
+              </div>
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">
+                Driver Terminal
+              </div>
+              <h2 className="text-2xl font-black text-white group-hover:text-emerald-400 transition">
+                Continue as Driver
+              </h2>
+              <p className="text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
+                Manage your daily van routes, view assigned student pickup stops in sequence, toggle your availability, and share your live GPS location with students.
+              </p>
+            </div>
+
+            <div className="mt-8 pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs font-bold text-emerald-400">
+              <span>Sign In or Register</span>
+              <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition" />
+            </div>
+          </button>
+        </div>
+      )}
+
+      {/* STAGE 2: AUTHENTICATION FORM (STUDENT OR DRIVER) */}
+      {selectedRole && (
+        <div className="w-full max-w-lg bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-200">
+          {/* Back button & Role indicator */}
+          <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-6">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedRole(null);
+                setErrorMsg(null);
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to Role Selection
+            </button>
+
+            <span
+              className={`text-xs font-black uppercase px-2.5 py-1 rounded-full border ${
+                selectedRole === 'student'
+                  ? 'bg-blue-500/10 text-blue-400 border-blue-500/30'
+                  : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+              }`}
+            >
+              {selectedRole.toUpperCase()} PORTAL
+            </span>
+          </div>
+
+          {/* Switcher Tab: Sign In vs Sign Up */}
+          <div className="grid grid-cols-2 p-1 bg-slate-950/80 rounded-2xl border border-slate-800 mb-6">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setErrorMsg(null);
+              }}
+              className={`py-2 text-xs font-bold rounded-xl transition ${
+                authMode === 'login'
+                  ? 'bg-white text-slate-950 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('register');
+                setErrorMsg(null);
+              }}
+              className={`py-2 text-xs font-bold rounded-xl transition ${
+                authMode === 'register'
+                  ? 'bg-white text-slate-950 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Sign Up
+            </button>
+          </div>
+
+          {errorMsg && (
+            <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs rounded-xl flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* STUDENT FORM */}
+          {selectedRole === 'student' && (
+            <form onSubmit={handleStudentSubmit} className="space-y-4">
+              {authMode === 'register' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Full Name</label>
+                    <div className="relative">
+                      <UserIcon className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <input
+                        type="text"
+                        required
+                        value={studentForm.fullName}
+                        onChange={(e) => setStudentForm({ ...studentForm, fullName: e.target.value })}
+                        placeholder="e.g. Maham Tariq"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1">Student ID</label>
+                      <input
+                        type="text"
+                        required
+                        value={studentForm.studentIdNumber}
+                        onChange={(e) =>
+                          setStudentForm({ ...studentForm, studentIdNumber: e.target.value })
+                        }
+                        placeholder="e.g. CS-2024-041"
+                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1">Gender</label>
+                      <select
+                        value={studentForm.gender}
+                        onChange={(e) => setStudentForm({ ...studentForm, gender: e.target.value })}
+                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                      >
+                        <option value="female">Female</option>
+                        <option value="male">Male</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Phone / WhatsApp</label>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <input
+                        type="tel"
+                        required
+                        value={studentForm.phone}
+                        onChange={(e) => setStudentForm({ ...studentForm, phone: e.target.value })}
+                        placeholder="+92 300 1234567"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Real Location Autocomplete & GPS */}
+                  <div>
+                    <LocationSearchInput
+                      label="Home / Default Pickup Location (Real Location Search)"
+                      placeholder="Type home address or click GPS icon..."
+                      initialValue={studentForm.homeAddress}
+                      onSelect={(loc: SelectedLocation) => {
+                        setStudentForm({
+                          ...studentForm,
+                          homeAddress: loc.address,
+                          pickupArea: loc.area,
+                          latitude: loc.latitude,
+                          longitude: loc.longitude,
+                        });
+                      }}
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">University Email</label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                  <input
+                    type="email"
+                    required
+                    value={studentForm.email}
+                    onChange={(e) => setStudentForm({ ...studentForm, email: e.target.value })}
+                    placeholder="student@university.edu"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Password</label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                  <input
+                    type="password"
+                    required
+                    value={studentForm.password}
+                    onChange={(e) => setStudentForm({ ...studentForm, password: e.target.value })}
+                    placeholder="••••••••"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg transition flex items-center justify-center gap-2 mt-4 disabled:opacity-50"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                {authMode === 'login' ? 'Sign In as Student' : 'Register Student Account'}
+              </button>
+            </form>
+          )}
+
+          {/* DRIVER FORM */}
+          {selectedRole === 'driver' && (
+            <form onSubmit={handleDriverSubmit} className="space-y-4">
+              {authMode === 'register' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Driver Full Name</label>
+                    <div className="relative">
+                      <UserIcon className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <input
+                        type="text"
+                        required
+                        value={driverForm.fullName}
+                        onChange={(e) => setDriverForm({ ...driverForm, fullName: e.target.value })}
+                        placeholder="e.g. Tariq Mahmood"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1">Phone Number</label>
+                      <input
+                        type="tel"
+                        required
+                        value={driverForm.phone}
+                        onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })}
+                        placeholder="+92 300 5123456"
+                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1">License Number</label>
+                      <input
+                        type="text"
+                        required
+                        value={driverForm.licenseNumber}
+                        onChange={(e) =>
+                          setDriverForm({ ...driverForm, licenseNumber: e.target.value })
+                        }
+                        placeholder="ISB-DL-88219"
+                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1">Van Model</label>
+                      <input
+                        type="text"
+                        required
+                        value={driverForm.vehicleModel}
+                        onChange={(e) =>
+                          setDriverForm({ ...driverForm, vehicleModel: e.target.value })
+                        }
+                        placeholder="Toyota HiAce Van"
+                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-300 mb-1">Reg Number</label>
+                      <input
+                        type="text"
+                        required
+                        value={driverForm.registrationNumber}
+                        onChange={(e) =>
+                          setDriverForm({ ...driverForm, registrationNumber: e.target.value })
+                        }
+                        placeholder="ICT-782"
+                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Driver Email</label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                  <input
+                    type="email"
+                    required
+                    value={driverForm.email}
+                    onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })}
+                    placeholder="tariq.driver@uniride.edu"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Password</label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                  <input
+                    type="password"
+                    required
+                    value={driverForm.password}
+                    onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })}
+                    placeholder="••••••••"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {authMode === 'login' && (
+                <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-[11px] text-slate-400">
+                  <span className="font-bold text-emerald-400">Quick Test Credentials:</span>
+                  <div className="mt-1 font-mono text-[10px]">
+                    tariq.driver@uniride.edu / driver123
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg transition flex items-center justify-center gap-2 mt-4 disabled:opacity-50"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Car className="w-4 h-4" />
+                )}
+                {authMode === 'login' ? 'Sign In as Driver' : 'Register Driver Account'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

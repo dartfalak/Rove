@@ -32,6 +32,7 @@ import {
   verifyPassword,
 } from './src/server/authHelper.ts';
 import { reverseGeocode, searchLocations } from './src/server/locationService.ts';
+import { validatePakistaniPhone } from './src/utils/phoneValidation.ts';
 
 dotenv.config();
 
@@ -149,10 +150,15 @@ app.post('/api/auth/student/register', async (req, res) => {
       longitude,
     } = req.body;
 
-    if (!fullName || !email || !password || !studentIdNumber) {
+    if (!fullName || !email || !password || !studentIdNumber || !phone) {
       return res
         .status(400)
-        .json({ error: 'Full name, email, password, and Student ID are required.' });
+        .json({ error: 'Full name, email, password, Student ID, and phone number are required.' });
+    }
+
+    const phoneCheck = validatePakistaniPhone(phone);
+    if (!phoneCheck.isValid) {
+      return res.status(400).json({ error: phoneCheck.error || 'Invalid Pakistani phone number.' });
     }
 
     if (password.length < 6) {
@@ -178,7 +184,7 @@ app.post('/api/auth/student/register', async (req, res) => {
         uid,
         email: email.toLowerCase().trim(),
         fullName: fullName.trim(),
-        phone: phone || '',
+        phone: phoneCheck.formatted,
         role: 'student',
         passwordHash,
       })
@@ -298,10 +304,15 @@ app.post('/api/auth/driver/register', async (req, res) => {
       vehicleCapacity,
     } = req.body;
 
-    if (!fullName || !email || !password || !licenseNumber) {
+    if (!fullName || !email || !password || !licenseNumber || !phone) {
       return res.status(400).json({
-        error: 'Full name, email, password, and license number are required.',
+        error: 'Full name, email, password, license number, and phone number are required.',
       });
+    }
+
+    const phoneCheck = validatePakistaniPhone(phone);
+    if (!phoneCheck.isValid) {
+      return res.status(400).json({ error: phoneCheck.error || 'Invalid Pakistani phone number.' });
     }
 
     if (password.length < 6) {
@@ -326,7 +337,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
         uid,
         email: email.toLowerCase().trim(),
         fullName: fullName.trim(),
-        phone: phone || '',
+        phone: phoneCheck.formatted,
         role: 'driver',
         passwordHash,
       })
@@ -337,7 +348,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       .values({
         userId: newUser.id,
         licenseNumber: licenseNumber.trim(),
-        phone: phone || '',
+        phone: phoneCheck.formatted,
         status: 'active',
         isAvailable: true,
       })

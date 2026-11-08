@@ -17,6 +17,10 @@ import {
 } from 'lucide-react';
 import { User } from '../types.ts';
 import { LocationSearchInput, SelectedLocation } from './LocationSearchInput.tsx';
+import {
+  validatePakistaniPhone,
+  formatPakistaniPhoneInput,
+} from '../utils/phoneValidation.ts';
 
 interface WelcomeAuthProps {
   onAuthSuccess: (token: string, user: User) => void;
@@ -26,61 +30,86 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   const [selectedRole, setSelectedRole] = useState<'student' | 'driver' | null>(null);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
 
-  // Loading & Error states
+  // Loading, Success & Error states
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [showSignInConfirm, setShowSignInConfirm] = useState<'student' | 'driver' | null>(null);
 
-  // Student Form State
-  const [studentForm, setStudentForm] = useState({
+  // Initial Form Templates
+  const initialStudentForm = {
     fullName: '',
     email: '',
     password: '',
-    phone: '',
+    phone: '+92 ',
     studentIdNumber: '',
     gender: 'female',
     homeAddress: '',
     pickupArea: '',
     latitude: 33.693,
     longitude: 73.008,
-  });
+  };
 
-  // Driver Form State
-  const [driverForm, setDriverForm] = useState({
+  const initialDriverForm = {
     fullName: '',
     email: '',
     password: '',
-    phone: '',
+    phone: '+92 ',
     licenseNumber: '',
     vehicleColor: '',
     vehicleCapacity: 14,
-  });
+  };
+
+  // Student Form State
+  const [studentForm, setStudentForm] = useState(initialStudentForm);
+
+  // Driver Form State
+  const [driverForm, setDriverForm] = useState(initialDriverForm);
 
   // Handle Student Login / Register
   const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
 
-    const endpoint =
-      authMode === 'login' ? '/api/auth/student/login' : '/api/auth/student/register';
-    const payload =
-      authMode === 'login'
-        ? { email: studentForm.email, password: studentForm.password }
-        : studentForm;
+    // If Sign-In, require confirmation first
+    if (authMode === 'login') {
+      if (!studentForm.email.trim() || !studentForm.password) {
+        setErrorMsg('Please enter your email and password to sign in.');
+        return;
+      }
+      setShowSignInConfirm('student');
+      return;
+    }
 
+    // Register flow: Validate Pakistani phone number
+    const phoneCheck = validatePakistaniPhone(studentForm.phone);
+    if (!phoneCheck.isValid) {
+      setErrorMsg(phoneCheck.error || 'Please enter a valid Pakistani mobile number in +92 3XX XXXXXXX format.');
+      return;
+    }
+
+    setLoading(true);
     try {
-      const res = await fetch(endpoint, {
+      const res = await fetch('/api/auth/student/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...studentForm,
+          phone: phoneCheck.formatted,
+        }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Authentication failed');
+        throw new Error(data.error || 'Student registration failed');
       }
 
-      onAuthSuccess(data.token, data.user);
+      // DO NOT automatically redirect to dashboard!
+      // Clear sign-up form, switch to Sign In, display success message
+      setStudentForm(initialStudentForm);
+      setAuthMode('login');
+      setSuccessMsg('Account created successfully! Please sign in to continue.');
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -91,15 +120,69 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   // Handle Driver Login / Register
   const handleDriverSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    // If Sign-In, require confirmation first
+    if (authMode === 'login') {
+      if (!driverForm.email.trim() || !driverForm.password) {
+        setErrorMsg('Please enter your email and password to sign in.');
+        return;
+      }
+      setShowSignInConfirm('driver');
+      return;
+    }
+
+    // Register flow: Validate Pakistani phone number
+    const phoneCheck = validatePakistaniPhone(driverForm.phone);
+    if (!phoneCheck.isValid) {
+      setErrorMsg(phoneCheck.error || 'Please enter a valid Pakistani mobile number in +92 3XX XXXXXXX format.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch('/api/auth/driver/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...driverForm,
+          phone: phoneCheck.formatted,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Driver registration failed');
+      }
+
+      // DO NOT automatically redirect to dashboard!
+      // Clear sign-up form, switch to Sign In, display success message
+      setDriverForm(initialDriverForm);
+      setAuthMode('login');
+      setSuccessMsg('Account created successfully! Please sign in to continue.');
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Execute Confirmed Sign In
+  const executeConfirmedSignIn = async () => {
+    const roleToLogin = showSignInConfirm;
+    setShowSignInConfirm(null);
+    if (!roleToLogin) return;
+
     setLoading(true);
     setErrorMsg(null);
 
     const endpoint =
-      authMode === 'login' ? '/api/auth/driver/login' : '/api/auth/driver/register';
+      roleToLogin === 'student' ? '/api/auth/student/login' : '/api/auth/driver/login';
     const payload =
-      authMode === 'login'
-        ? { email: driverForm.email, password: driverForm.password }
-        : driverForm;
+      roleToLogin === 'student'
+        ? { email: studentForm.email.trim(), password: studentForm.password }
+        : { email: driverForm.email.trim(), password: driverForm.password };
 
     try {
       const res = await fetch(endpoint, {
@@ -110,9 +193,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Authentication failed');
+        throw new Error(data.error || 'Sign-in failed. Please verify your credentials.');
       }
 
+      // Redirect to dashboard on successful manual authentication
       onAuthSuccess(data.token, data.user);
     } catch (err: any) {
       setErrorMsg(err.message);
@@ -235,6 +319,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               onClick={() => {
                 setAuthMode('login');
                 setErrorMsg(null);
+                setSuccessMsg(null);
               }}
               className={`py-2 text-xs font-bold rounded-xl transition ${
                 authMode === 'login'
@@ -249,6 +334,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               onClick={() => {
                 setAuthMode('register');
                 setErrorMsg(null);
+                setSuccessMsg(null);
               }}
               className={`py-2 text-xs font-bold rounded-xl transition ${
                 authMode === 'register'
@@ -260,8 +346,15 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
             </button>
           </div>
 
+          {successMsg && (
+            <div className="mb-4 p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs rounded-xl flex items-center gap-2 animate-in fade-in">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
           {errorMsg && (
-            <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs rounded-xl flex items-center gap-2">
+            <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs rounded-xl flex items-center gap-2 animate-in fade-in">
               <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
               <span>{errorMsg}</span>
             </div>
@@ -316,18 +409,45 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1">Phone / WhatsApp</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-bold text-slate-300">
+                        Phone Number (Pakistani Mobile)
+                      </label>
+                      <span className="text-[10px] text-slate-400 font-mono">+92 3XX XXXXXXX</span>
+                    </div>
                     <div className="relative">
                       <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                       <input
                         type="tel"
                         required
                         value={studentForm.phone}
-                        onChange={(e) => setStudentForm({ ...studentForm, phone: e.target.value })}
-                        placeholder="Enter phone number"
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        onChange={(e) => {
+                          const formatted = formatPakistaniPhoneInput(e.target.value);
+                          setStudentForm({ ...studentForm, phone: formatted });
+                        }}
+                        placeholder="+92 3XX XXXXXXX"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
                       />
                     </div>
+                    {studentForm.phone && studentForm.phone.trim() !== '+92' && studentForm.phone.trim() !== '' && (
+                      <div className="mt-1.5">
+                        {(() => {
+                          const res = validatePakistaniPhone(studentForm.phone);
+                          if (res.isValid) {
+                            return (
+                              <span className="text-[11px] text-emerald-400 flex items-center gap-1 font-medium">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Valid Pakistani mobile number
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="text-[11px] text-rose-400 flex items-center gap-1 font-medium">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {res.error}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                    )}
                   </div>
 
                   {/* Real Location Autocomplete & GPS */}
@@ -415,18 +535,48 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-300 mb-1">Phone Number</label>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-bold text-slate-300">
+                        Phone Number (Pakistani Mobile)
+                      </label>
+                      <span className="text-[10px] text-slate-400 font-mono">+92 3XX XXXXXXX</span>
+                    </div>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                       <input
                         type="tel"
                         required
                         value={driverForm.phone}
-                        onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })}
-                        placeholder="Enter phone number"
-                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        onChange={(e) => {
+                          const formatted = formatPakistaniPhoneInput(e.target.value);
+                          setDriverForm({ ...driverForm, phone: formatted });
+                        }}
+                        placeholder="+92 3XX XXXXXXX"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
                       />
                     </div>
+                    {driverForm.phone && driverForm.phone.trim() !== '+92' && driverForm.phone.trim() !== '' && (
+                      <div className="mt-1.5">
+                        {(() => {
+                          const res = validatePakistaniPhone(driverForm.phone);
+                          if (res.isValid) {
+                            return (
+                              <span className="text-[11px] text-emerald-400 flex items-center gap-1 font-medium">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Valid Pakistani mobile number
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="text-[11px] text-rose-400 flex items-center gap-1 font-medium">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {res.error}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </div>
+
                     <div>
                       <label className="block text-xs font-bold text-slate-300 mb-1">License Number</label>
                       <input
@@ -440,9 +590,8 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
                     </div>
-                  </div>
-                </>
-              )}
+                  </>
+                )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1">Driver Email</label>
@@ -488,6 +637,60 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               </button>
             </form>
           )}
+        </div>
+      )}
+
+      {/* SIGN-IN CONFIRMATION MODAL */}
+      {showSignInConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-left">
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                  showSignInConfirm === 'student'
+                    ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30'
+                    : 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30'
+                }`}
+              >
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">Sign In Confirmation</h3>
+                <p className="text-xs text-slate-400">
+                  {showSignInConfirm === 'student' ? 'Student Portal' : 'Driver Terminal'}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-sm text-slate-200 font-medium">
+              Are you sure you want to sign in?
+            </p>
+
+            <p className="text-xs text-slate-400">
+              Signing in as <strong className="text-white">{showSignInConfirm === 'student' ? studentForm.email : driverForm.email}</strong>.
+            </p>
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowSignInConfirm(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={executeConfirmedSignIn}
+                className={`px-4 py-2 text-white text-xs font-bold rounded-xl shadow transition ${
+                  showSignInConfirm === 'student'
+                    ? 'bg-blue-600 hover:bg-blue-500'
+                    : 'bg-emerald-600 hover:bg-emerald-500'
+                }`}
+              >
+                Yes, Sign In
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

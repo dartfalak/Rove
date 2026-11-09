@@ -299,15 +299,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <Edit3 className="w-3.5 h-3.5 text-indigo-300" />
             Profile & Locations
           </button>
-
-          {onLogout && (
-            <button
-              onClick={onLogout}
-              className="px-4 py-2.5 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-semibold transition"
-            >
-              Log Out
-            </button>
-          )}
         </div>
       </div>
 

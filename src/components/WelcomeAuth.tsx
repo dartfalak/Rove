@@ -34,7 +34,6 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [showSignInConfirm, setShowSignInConfirm] = useState<'student' | 'driver' | null>(null);
 
   // Initial Form Templates
   const initialStudentForm = {
@@ -72,13 +71,35 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    // If Sign-In, require confirmation first
+    // If Sign-In: Authenticate immediately without any confirmation dialog
     if (authMode === 'login') {
       if (!studentForm.email.trim() || !studentForm.password) {
         setErrorMsg('Please enter your email and password to sign in.');
         return;
       }
-      setShowSignInConfirm('student');
+
+      setLoading(true);
+      try {
+        const res = await fetch('/api/auth/student/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: studentForm.email.trim(),
+            password: studentForm.password,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Sign-in failed. Please verify your credentials.');
+        }
+
+        onAuthSuccess(data.token, data.user);
+      } catch (err: any) {
+        setErrorMsg(err.message);
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 
@@ -123,13 +144,35 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    // If Sign-In, require confirmation first
+    // If Sign-In: Authenticate immediately without any confirmation dialog
     if (authMode === 'login') {
       if (!driverForm.email.trim() || !driverForm.password) {
         setErrorMsg('Please enter your email and password to sign in.');
         return;
       }
-      setShowSignInConfirm('driver');
+
+      setLoading(true);
+      try {
+        const res = await fetch('/api/auth/driver/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: driverForm.email.trim(),
+            password: driverForm.password,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Sign-in failed. Please verify your credentials.');
+        }
+
+        onAuthSuccess(data.token, data.user);
+      } catch (err: any) {
+        setErrorMsg(err.message);
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 
@@ -161,43 +204,6 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       setDriverForm(initialDriverForm);
       setAuthMode('login');
       setSuccessMsg('Account created successfully! Please sign in to continue.');
-    } catch (err: any) {
-      setErrorMsg(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Execute Confirmed Sign In
-  const executeConfirmedSignIn = async () => {
-    const roleToLogin = showSignInConfirm;
-    setShowSignInConfirm(null);
-    if (!roleToLogin) return;
-
-    setLoading(true);
-    setErrorMsg(null);
-
-    const endpoint =
-      roleToLogin === 'student' ? '/api/auth/student/login' : '/api/auth/driver/login';
-    const payload =
-      roleToLogin === 'student'
-        ? { email: studentForm.email.trim(), password: studentForm.password }
-        : { email: driverForm.email.trim(), password: driverForm.password };
-
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Sign-in failed. Please verify your credentials.');
-      }
-
-      // Redirect to dashboard on successful manual authentication
-      onAuthSuccess(data.token, data.user);
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -637,60 +643,6 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               </button>
             </form>
           )}
-        </div>
-      )}
-
-      {/* SIGN-IN CONFIRMATION MODAL */}
-      {showSignInConfirm && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-left">
-            <div className="flex items-center gap-3">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                  showSignInConfirm === 'student'
-                    ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30'
-                    : 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30'
-                }`}
-              >
-                <Lock className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white">Sign In Confirmation</h3>
-                <p className="text-xs text-slate-400">
-                  {showSignInConfirm === 'student' ? 'Student Portal' : 'Driver Terminal'}
-                </p>
-              </div>
-            </div>
-
-            <p className="text-sm text-slate-200 font-medium">
-              Are you sure you want to sign in?
-            </p>
-
-            <p className="text-xs text-slate-400">
-              Signing in as <strong className="text-white">{showSignInConfirm === 'student' ? studentForm.email : driverForm.email}</strong>.
-            </p>
-
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => setShowSignInConfirm(null)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={executeConfirmedSignIn}
-                className={`px-4 py-2 text-white text-xs font-bold rounded-xl shadow transition ${
-                  showSignInConfirm === 'student'
-                    ? 'bg-blue-600 hover:bg-blue-500'
-                    : 'bg-emerald-600 hover:bg-emerald-500'
-                }`}
-              >
-                Yes, Sign In
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </div>

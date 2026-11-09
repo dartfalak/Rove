@@ -209,7 +209,7 @@ export default function App() {
             </div>
 
             <p className="text-sm text-slate-200 font-medium">
-              Are you sure you want to log out?
+              Are you sure you want to sign out?
             </p>
 
             <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
@@ -225,7 +225,7 @@ export default function App() {
                 onClick={confirmLogout}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl shadow transition"
               >
-                Yes, Log Out
+                Yes, Sign Out
               </button>
             </div>
           </div>

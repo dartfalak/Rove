@@ -18,6 +18,8 @@ import {
   Power,
   Inbox,
   AlertCircle,
+  X,
+  ExternalLink,
 } from 'lucide-react';
 import { User, DriverTrip, Vehicle, DriverProfile } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
@@ -45,6 +47,24 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   const [locationStatus, setLocationStatus] = useState<string>('Offline');
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  // Student pickup location modal & error states
+  const [selectedStudentLocation, setSelectedStudentLocation] = useState<{
+    studentName: string;
+    studentId?: string;
+    address: string;
+    area?: string;
+    lat: number;
+    lng: number;
+    timing?: string;
+    phone?: string;
+    scheduleId?: number;
+  } | null>(null);
+
+  const [locationErrorModal, setLocationErrorModal] = useState<{
+    studentName: string;
+    message: string;
+  } | null>(null);
 
   const [campusCoords, setCampusCoords] = useState<{ lat: number; lng: number }>({
     lat: 33.6844,
@@ -148,6 +168,80 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     } finally {
       setAcceptingId(null);
     }
+  };
+
+  // View Student Pickup Location on Interactive Map
+  const handleViewStudentLocation = (req: any) => {
+    const lat = req.pickupLat ?? req.latitude;
+    const lng = req.pickupLng ?? req.longitude;
+    const numLat = typeof lat === 'number' ? lat : parseFloat(lat);
+    const numLng = typeof lng === 'number' ? lng : parseFloat(lng);
+
+    const isValidCoords =
+      !isNaN(numLat) &&
+      !isNaN(numLng) &&
+      numLat !== 0 &&
+      numLng !== 0 &&
+      numLat >= -90 &&
+      numLat <= 90 &&
+      numLng >= -180 &&
+      numLng <= 180;
+
+    if (!isValidCoords) {
+      setLocationErrorModal({
+        studentName: req.studentName || 'Student',
+        message: `Pickup GPS coordinates are unavailable for ${req.studentName || 'this student'}'s ride request. Address provided: "${req.pickupAddress || 'No address specified'}"`,
+      });
+      return;
+    }
+
+    setSelectedStudentLocation({
+      studentName: req.studentName || 'Student',
+      studentId: req.studentId,
+      address: req.pickupAddress || req.pickupArea || 'Pickup Location',
+      area: req.pickupArea,
+      lat: numLat,
+      lng: numLng,
+      timing: req.pickupTiming ? `Pickup: ${req.pickupTiming}` : undefined,
+      phone: req.studentPhone,
+      scheduleId: req.scheduleId,
+    });
+  };
+
+  // View Stop Location on Interactive Map
+  const handleViewStopLocation = (stop: any) => {
+    const lat = stop.student?.latitude ?? stop.student?.lat;
+    const lng = stop.student?.longitude ?? stop.student?.lng;
+    const numLat = typeof lat === 'number' ? lat : parseFloat(lat);
+    const numLng = typeof lng === 'number' ? lng : parseFloat(lng);
+
+    const isValidCoords =
+      !isNaN(numLat) &&
+      !isNaN(numLng) &&
+      numLat !== 0 &&
+      numLng !== 0 &&
+      numLat >= -90 &&
+      numLat <= 90 &&
+      numLng >= -180 &&
+      numLng <= 180;
+
+    if (!isValidCoords) {
+      setLocationErrorModal({
+        studentName: stop.student?.name || 'Student',
+        message: `Pickup GPS coordinates are unavailable for ${stop.student?.name || 'this student'}. Address provided: "${stop.student?.address || 'No address specified'}"`,
+      });
+      return;
+    }
+
+    setSelectedStudentLocation({
+      studentName: stop.student?.name || 'Student',
+      studentId: stop.student?.studentIdNumber,
+      address: stop.student?.address || stop.student?.area || 'Pickup Location',
+      area: stop.student?.area,
+      lat: numLat,
+      lng: numLng,
+      phone: stop.student?.phone,
+    });
   };
 
   // Toggle Live GPS Location Sharing
@@ -392,15 +486,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
               </button>
             </div>
           </div>
-
-          {onLogout && (
-            <button
-              onClick={onLogout}
-              className="p-3 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-semibold transition text-center"
-            >
-              Log Out
-            </button>
-          )}
         </div>
       </div>
 
@@ -484,14 +569,25 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
-                  <a
-                    href={`tel:${req.studentPhone}`}
-                    className="p-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition"
-                    title="Call student"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                  </a>
+                <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleViewStudentLocation(req)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition shadow-2xs"
+                      title="View Student Pickup Location on Map"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                      <span>Location</span>
+                    </button>
+                    <a
+                      href={`tel:${req.studentPhone}`}
+                      className="p-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition"
+                      title="Call student"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
 
                   <div className="flex items-center gap-1.5 flex-1 justify-end">
                     <button
@@ -626,13 +722,24 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                         </div>
                       </div>
 
-                      <a
-                        href={`tel:${stop.student.phone}`}
-                        className="p-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-xs shrink-0"
-                        title={`Call ${stop.student.name}`}
-                      >
-                        <Phone className="w-4 h-4" />
-                      </a>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleViewStopLocation(stop)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition shadow-2xs"
+                          title={`View ${stop.student.name}'s Pickup Location on Map`}
+                        >
+                          <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          <span>Location</span>
+                        </button>
+                        <a
+                          href={`tel:${stop.student.phone}`}
+                          className="p-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-xs"
+                          title={`Call ${stop.student.name}`}
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
                     </div>
                   ))}
 
@@ -698,6 +805,204 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           <p className="text-xs text-slate-500 mt-1">
             Accept incoming student ride requests from the section above to generate your trip routes.
           </p>
+        </div>
+      )}
+
+      {/* INTERACTIVE STUDENT PICKUP LOCATION MAP MODAL */}
+      {selectedStudentLocation && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="p-5 bg-gradient-to-r from-slate-900 to-indigo-950 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-500/20 text-rose-400 border border-rose-500/30 flex items-center justify-center">
+                  <MapPin className="w-5 h-5 text-rose-400" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    {selectedStudentLocation.studentName}'s Pickup Location
+                  </h3>
+                  <p className="text-xs text-slate-300">
+                    Exact student GPS coordinates on interactive map
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedStudentLocation(null)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center transition"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4 overflow-y-auto">
+              {/* Student Location Meta Info */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-1">
+                  <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                    <MapPin className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{selectedStudentLocation.address}</span>
+                  </div>
+                  {selectedStudentLocation.area && (
+                    <div className="text-slate-500 font-medium">
+                      Area / Sector: {selectedStudentLocation.area}
+                    </div>
+                  )}
+                  {selectedStudentLocation.timing && (
+                    <div className="text-blue-700 font-semibold">
+                      {selectedStudentLocation.timing}
+                    </div>
+                  )}
+                  <div className="text-[11px] font-mono text-slate-500">
+                    GPS Coordinates: {selectedStudentLocation.lat.toFixed(6)}, {selectedStudentLocation.lng.toFixed(6)}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {selectedStudentLocation.phone && (
+                    <a
+                      href={`tel:${selectedStudentLocation.phone}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl font-bold transition"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Call</span>
+                    </a>
+                  )}
+                  <a
+                    href={`https://www.google.com/maps?q=${selectedStudentLocation.lat},${selectedStudentLocation.lng}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-xl font-bold transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Google Maps</span>
+                  </a>
+                </div>
+              </div>
+
+              {/* Interactive Map */}
+              <div className="relative rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
+                <TransportationMap
+                  center={[selectedStudentLocation.lat, selectedStudentLocation.lng]}
+                  zoom={15}
+                  markers={[
+                    {
+                      id: 'student-pickup-point',
+                      lat: selectedStudentLocation.lat,
+                      lng: selectedStudentLocation.lng,
+                      type: 'student',
+                      title: selectedStudentLocation.studentName,
+                      subtitle: selectedStudentLocation.address,
+                      badge: 'Pickup Point',
+                    },
+                    {
+                      id: 'driver-live-van',
+                      lat: currentCoords.lat,
+                      lng: currentCoords.lng,
+                      type: 'driver',
+                      title: 'Your Van',
+                      badge: isSharing ? 'Live Moving' : 'Your Location',
+                      isSharing,
+                    },
+                    {
+                      id: 'campus-gate-point',
+                      lat: campusCoords.lat,
+                      lng: campusCoords.lng,
+                      type: 'campus',
+                      title: 'Campus Main Gate',
+                      badge: 'Campus',
+                    },
+                  ]}
+                  showRouteLine={true}
+                  className="h-[340px] w-full"
+                />
+
+                <div className="absolute bottom-3 left-3 z-[400] bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-800 shadow flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block animate-pulse" />
+                  <span>Red Pin: Student Exact Pickup Location</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedStudentLocation(null)}
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold transition"
+              >
+                Close Map
+              </button>
+
+              {selectedStudentLocation.scheduleId && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleAcceptRide(selectedStudentLocation.scheduleId!, 'pickup');
+                      setSelectedStudentLocation(null);
+                    }}
+                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
+                  >
+                    Accept Pickup Trip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleAcceptRide(selectedStudentLocation.scheduleId!, 'dropoff');
+                      setSelectedStudentLocation(null);
+                    }}
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
+                  >
+                    Accept Dropoff Trip
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* LOCATION UNAVAILABLE WARNING DIALOG */}
+      {locationErrorModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 text-left">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 border border-amber-200 flex items-center justify-center">
+                <AlertCircle className="w-5 h-5 text-amber-600" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Location Unavailable
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {locationErrorModal.studentName}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-700 bg-amber-50 p-3.5 rounded-xl border border-amber-200 leading-relaxed">
+              {locationErrorModal.message}
+            </p>
+
+            <p className="text-xs text-slate-500 leading-relaxed">
+              This student has not yet geocoded or saved valid GPS coordinates for their pickup spot. Please contact the student directly or refer to their written street address.
+            </p>
+
+            <div className="flex items-center justify-end pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setLocationErrorModal(null)}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition shadow"
+              >
+                Understood
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

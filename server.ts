@@ -755,6 +755,135 @@ app.delete('/api/student/ride/:id', authenticateUser, requireStudent, async (req
   }
 });
 
+// Update precise student pickup location (exact GPS coordinates and reverse-geocoded address)
+app.post('/api/student/update-pickup-location', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { address, area, latitude, longitude, scheduleDate } = req.body;
+
+    const numLat = typeof latitude === 'number' ? latitude : parseFloat(latitude);
+    const numLng = typeof longitude === 'number' ? longitude : parseFloat(longitude);
+
+    if (isNaN(numLat) || isNaN(numLng)) {
+      return res.status(400).json({ error: 'Valid latitude and longitude coordinates are required.' });
+    }
+
+    const studentRecord = await db
+      .select()
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, user.id));
+
+    if (studentRecord.length === 0) {
+      return res.status(404).json({ error: 'Student profile not found.' });
+    }
+
+    const student = studentRecord[0];
+    const cleanAddress = (address && typeof address === 'string' && address.trim()) || student.homeAddress;
+    const cleanArea = (area && typeof area === 'string' && area.trim()) || student.pickupArea;
+
+    // 1. Update the student's profile for long-term persistence (so future logins & requests always have this exact location)
+    await db
+      .update(studentProfiles)
+      .set({
+        homeAddress: cleanAddress,
+        pickupArea: cleanArea,
+        latitude: numLat,
+        longitude: numLng,
+        updatedAt: new Date(),
+      })
+      .where(eq(studentProfiles.id, student.id));
+
+    // 2. Also update any active / scheduled daily_schedules for this student for today or upcoming dates
+    const targetDate = scheduleDate || new Date().toISOString().split('T')[0];
+    await db
+      .update(dailySchedules)
+      .set({
+        pickupAddress: cleanAddress,
+        pickupArea: cleanArea,
+        pickupLat: numLat,
+        pickupLng: numLng,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(dailySchedules.studentId, student.id),
+          or(
+            eq(dailySchedules.scheduleDate, targetDate),
+            eq(dailySchedules.status, 'scheduled'),
+            eq(dailySchedules.status, 'pending')
+          )
+        )
+      );
+
+    // Re-run intelligent route assignment so stops and driver manifestations recalculate if needed
+    try {
+      await runIntelligentAssignment(targetDate);
+    } catch (assignErr) {
+      console.warn('Assignment recalculation after location update:', assignErr);
+    }
+
+    res.json({
+      success: true,
+      message: 'Exact pickup location confirmed and saved successfully.',
+      student: {
+        ...student,
+        homeAddress: cleanAddress,
+        pickupArea: cleanArea,
+        latitude: numLat,
+        longitude: numLng,
+      },
+      location: {
+        address: cleanAddress,
+        area: cleanArea,
+        latitude: numLat,
+        longitude: numLng,
+      },
+    });
+  } catch (err: any) {
+    console.error('Update pickup location error:', err);
+    res.status(500).json({ error: 'Failed to update pickup location' });
+  }
+});
+
+// Update student profile
+app.put('/api/student/profile', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { fullName, phone, studentIdNumber, gender, homeAddress, pickupArea, latitude, longitude } = req.body;
+
+    if (fullName || phone) {
+      await db
+        .update(users)
+        .set({
+          fullName: fullName || user.fullName,
+          phone: phone || user.phone,
+        })
+        .where(eq(users.id, user.id));
+    }
+
+    const numLat = latitude ? (typeof latitude === 'number' ? latitude : parseFloat(latitude)) : undefined;
+    const numLng = longitude ? (typeof longitude === 'number' ? longitude : parseFloat(longitude)) : undefined;
+
+    await db
+      .update(studentProfiles)
+      .set({
+        studentIdNumber: studentIdNumber || undefined,
+        gender: gender || undefined,
+        homeAddress: homeAddress || undefined,
+        pickupArea: pickupArea || undefined,
+        latitude: numLat,
+        longitude: numLng,
+        updatedAt: new Date(),
+      })
+      .where(eq(studentProfiles.userId, user.id));
+
+    res.json({ success: true, message: 'Profile updated successfully.' });
+  } catch (err: any) {
+    console.error('Update student profile error:', err);
+    res.status(500).json({ error: 'Failed to update profile' });
+  }
+});
+
 // ==========================================
 // DRIVER EXPERIENCE API
 // ==========================================

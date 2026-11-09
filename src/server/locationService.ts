@@ -92,6 +92,38 @@ export async function searchLocations(query: string): Promise<LocationSuggestion
 }
 
 export async function reverseGeocode(lat: number, lng: number): Promise<{ address: string; area: string }> {
+  const gmpKey = process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY;
+  if (gmpKey) {
+    try {
+      const gUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${gmpKey}`;
+      const gRes = await fetch(gUrl);
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        if (gData.results && gData.results.length > 0) {
+          const top = gData.results[0];
+          let area = 'Selected Location';
+          for (const comp of top.address_components || []) {
+            if (
+              comp.types.includes('sublocality') ||
+              comp.types.includes('sublocality_level_1') ||
+              comp.types.includes('neighborhood') ||
+              comp.types.includes('locality')
+            ) {
+              area = comp.long_name;
+              break;
+            }
+          }
+          return {
+            address: top.formatted_address,
+            area,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('Google Maps reverse geocoding failed, falling back to Nominatim:', err);
+    }
+  }
+
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
     const res = await fetch(url, {
@@ -110,10 +142,19 @@ export async function reverseGeocode(lat: number, lng: number): Promise<{ addres
         addr.residential ||
         addr.city_district ||
         addr.city ||
-        'University Vicinity';
+        'Rawalpindi / Islamabad';
+
+      // Clean up verbose OSM address: extract street/house/suburb if available
+      const parts = [
+        addr.road || addr.street,
+        addr.suburb || addr.neighbourhood || addr.residential,
+        addr.city || addr.town || addr.county,
+      ].filter(Boolean);
+
+      const readableAddress = parts.length >= 2 ? parts.join(', ') : data.display_name;
 
       return {
-        address: data.display_name || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+        address: readableAddress || data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
         area,
       };
     }
@@ -122,7 +163,7 @@ export async function reverseGeocode(lat: number, lng: number): Promise<{ addres
   }
 
   return {
-    address: `Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+    address: `Location (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
     area: 'Current Coordinates',
   };
 }

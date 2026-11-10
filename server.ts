@@ -32,6 +32,8 @@ import {
   verifyPassword,
 } from './src/server/authHelper.ts';
 import { reverseGeocode, searchLocations } from './src/server/locationService.ts';
+import { computeRoute } from './src/server/routeService.ts';
+import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from './src/utils/pakistanBoundary.ts';
 import { validatePakistaniPhone } from './src/utils/phoneValidation.ts';
 
 dotenv.config();
@@ -48,10 +50,10 @@ app.use(express.json());
 seedDatabaseIfEmpty().catch(console.error);
 
 // ==========================================
-// REAL LOCATION API PROXY
+// REAL LOCATION & ROUTING API PROXY
 // ==========================================
 
-// Autocomplete location suggestions while typing
+// Autocomplete location suggestions while typing (strictly Pakistan)
 app.get('/api/locations/autocomplete', async (req, res) => {
   try {
     const query = req.query.q as string;
@@ -66,7 +68,7 @@ app.get('/api/locations/autocomplete', async (req, res) => {
   }
 });
 
-// Reverse geocode lat/lng to address
+// Reverse geocode lat/lng to address (strictly validated in Pakistan)
 app.get('/api/locations/reverse', async (req, res) => {
   try {
     const lat = parseFloat(req.query.lat as string);
@@ -74,11 +76,38 @@ app.get('/api/locations/reverse', async (req, res) => {
     if (isNaN(lat) || isNaN(lng)) {
       return res.status(400).json({ error: 'Invalid coordinates' });
     }
+    if (!isLocationInPakistan(lat, lng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
     const result = await reverseGeocode(lat, lng);
     res.json(result);
   } catch (err: any) {
     console.error('Reverse geocode error:', err);
-    res.status(500).json({ error: 'Reverse geocode failed' });
+    res.status(400).json({ error: err.message || 'Reverse geocode failed' });
+  }
+});
+
+// Compute actual driving route and road geometry (strictly validated in Pakistan)
+app.get('/api/routes/directions', async (req, res) => {
+  try {
+    const originLat = parseFloat(req.query.originLat as string);
+    const originLng = parseFloat(req.query.originLng as string);
+    const destLat = parseFloat(req.query.destLat as string);
+    const destLng = parseFloat(req.query.destLng as string);
+
+    if (isNaN(originLat) || isNaN(originLng) || isNaN(destLat) || isNaN(destLng)) {
+      return res.status(400).json({ error: 'Valid origin and destination coordinates are required.' });
+    }
+
+    if (!isLocationInPakistan(originLat, originLng) || !isLocationInPakistan(destLat, destLng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
+
+    const route = await computeRoute(originLat, originLng, destLat, destLng);
+    res.json(route);
+  } catch (err: any) {
+    console.error('Route calculation error:', err);
+    res.status(400).json({ error: err.message || 'Failed to compute route directions' });
   }
 });
 
@@ -285,7 +314,7 @@ app.post('/api/auth/student/login', async (req, res) => {
     });
   } catch (err: any) {
     console.error('Student login error:', err);
-    res.status(500).json({ error: 'Login failed. Please try again.' });
+    res.status(500).json({ error: 'Authentication service temporarily unavailable. Please try again.' });
   }
 });
 
@@ -470,7 +499,7 @@ app.post('/api/auth/driver/login', async (req, res) => {
     });
   } catch (err: any) {
     console.error('Driver login error:', err);
-    res.status(500).json({ error: 'Login failed. Please try again.' });
+    res.status(500).json({ error: 'Authentication service temporarily unavailable. Please try again.' });
   }
 });
 
@@ -619,6 +648,8 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
       scheduleDate,
       pickupTiming,
       dropoffTiming,
+      classStartTime,
+      isLocationConfirmed,
       pickupAddress,
       pickupArea,
       pickupLat,
@@ -626,6 +657,8 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
       destinationAddress,
       destinationLat,
       destinationLng,
+      saveAsDefaultPickup,
+      saveAsDefaultDestination,
     } = req.body;
 
     const studentRecord = await db
@@ -640,10 +673,32 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
     const student = studentRecord[0];
     const targetDate = scheduleDate || new Date().toISOString().split('T')[0];
 
-    const pLat = Number(pickupLat) || student.latitude || 33.693;
-    const pLng = Number(pickupLng) || student.longitude || 73.008;
-    const dLat = Number(destinationLat) || UNIVERSITY_COORDS.lat;
-    const dLng = Number(destinationLng) || UNIVERSITY_COORDS.lng;
+    // Check if pickup location was provided in request or already saved in student profile
+    const rawAddress = (pickupAddress && typeof pickupAddress === 'string') ? pickupAddress.trim() : '';
+    const rawLat = pickupLat !== undefined && pickupLat !== null && !isNaN(Number(pickupLat)) ? Number(pickupLat) : null;
+    const rawLng = pickupLng !== undefined && pickupLng !== null && !isNaN(Number(pickupLng)) ? Number(pickupLng) : null;
+
+    // Use provided or fallback to existing student profile location
+    const effectiveAddress = rawAddress || (student.homeAddress && student.homeAddress.trim()) || '';
+    const effectiveLat = rawLat !== null ? rawLat : (student.latitude || null);
+    const effectiveLng = rawLng !== null ? rawLng : (student.longitude || null);
+
+    if (!effectiveAddress || effectiveLat === null || effectiveLng === null) {
+      return res.status(400).json({ error: 'Please select location' });
+    }
+
+    if (!isLocationInPakistan(effectiveLat, effectiveLng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
+
+    const pLat = effectiveLat;
+    const pLng = effectiveLng;
+    const pAddress = effectiveAddress;
+    const pArea = (pickupArea && typeof pickupArea === 'string' && pickupArea.trim()) || student.pickupArea || 'Islamabad';
+    const dAddress = destinationAddress || student.defaultDestinationAddress || 'Main University Campus Gate';
+    const dLat = Number(destinationLat) || student.defaultDestinationLat || UNIVERSITY_COORDS.lat;
+    const dLng = Number(destinationLng) || student.defaultDestinationLng || UNIVERSITY_COORDS.lng;
+    const isConfirmed = isLocationConfirmed !== undefined ? Boolean(isLocationConfirmed) : Boolean(student.isLocationConfirmed);
 
     // Check existing
     const existing = await db
@@ -664,13 +719,16 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
         .set({
           pickupTiming: pickupTiming || existing[0].pickupTiming,
           dropoffTiming: dropoffTiming || existing[0].dropoffTiming,
+          classStartTime: classStartTime || existing[0].classStartTime || '8:00 AM',
           pickupAddress: pickupAddress || existing[0].pickupAddress,
           pickupArea: pickupArea || existing[0].pickupArea,
           pickupLat: pLat,
           pickupLng: pLng,
-          destinationAddress: destinationAddress || existing[0].destinationAddress,
+          destinationAddress: dAddress,
           destinationLat: dLat,
           destinationLng: dLng,
+          isLocationConfirmed: isConfirmed,
+          isScheduled: true,
           status: 'scheduled',
           updatedAt: new Date(),
         })
@@ -685,30 +743,43 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
           scheduleDate: targetDate,
           pickupTiming: pickupTiming || '8:00 AM',
           dropoffTiming: dropoffTiming || '3:00 PM',
+          classStartTime: classStartTime || '8:00 AM',
           pickupAddress: pickupAddress || student.homeAddress,
           pickupArea: pickupArea || student.pickupArea,
           pickupLat: pLat,
           pickupLng: pLng,
-          destinationAddress: destinationAddress || 'Main University Campus Gate',
+          destinationAddress: dAddress,
           destinationLat: dLat,
           destinationLng: dLng,
+          isLocationConfirmed: isConfirmed,
+          isScheduled: true,
           status: 'scheduled',
         })
         .returning();
       savedSchedule = inserted;
     }
 
-    // Update student's default location if customized
-    await db
-      .update(studentProfiles)
-      .set({
-        homeAddress: pickupAddress || student.homeAddress,
-        pickupArea: pickupArea || student.pickupArea,
-        latitude: pLat,
-        longitude: pLng,
-        updatedAt: new Date(),
-      })
-      .where(eq(studentProfiles.id, student.id));
+    // Update student's profile defaults if requested or if confirmed
+    const profileUpdates: any = { updatedAt: new Date() };
+    if (saveAsDefaultPickup || isConfirmed) {
+      profileUpdates.homeAddress = pickupAddress || student.homeAddress;
+      profileUpdates.pickupArea = pickupArea || student.pickupArea;
+      profileUpdates.latitude = pLat;
+      profileUpdates.longitude = pLng;
+      profileUpdates.isLocationConfirmed = isConfirmed;
+    }
+    if (saveAsDefaultDestination) {
+      profileUpdates.defaultDestinationAddress = dAddress;
+      profileUpdates.defaultDestinationLat = dLat;
+      profileUpdates.defaultDestinationLng = dLng;
+    }
+
+    if (Object.keys(profileUpdates).length > 1) {
+      await db
+        .update(studentProfiles)
+        .set(profileUpdates)
+        .where(eq(studentProfiles.id, student.id));
+    }
 
     // Run assignment for the target date so student is routed
     await runIntelligentAssignment(targetDate);
@@ -768,6 +839,10 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
       return res.status(400).json({ error: 'Valid latitude and longitude coordinates are required.' });
     }
 
+    if (!isLocationInPakistan(numLat, numLng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
+
     const studentRecord = await db
       .select()
       .from(studentProfiles)
@@ -778,8 +853,8 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
     }
 
     const student = studentRecord[0];
-    const cleanAddress = (address && typeof address === 'string' && address.trim()) || student.homeAddress;
-    const cleanArea = (area && typeof area === 'string' && area.trim()) || student.pickupArea;
+    const cleanAddress = (address && typeof address === 'string' && address.trim()) || student.homeAddress || `Doorstep Pickup (${numLat.toFixed(5)}, ${numLng.toFixed(5)})`;
+    const cleanArea = (area && typeof area === 'string' && area.trim()) || student.pickupArea || 'Selected Area';
 
     // 1. Update the student's profile for long-term persistence (so future logins & requests always have this exact location)
     await db
@@ -789,6 +864,7 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
         pickupArea: cleanArea,
         latitude: numLat,
         longitude: numLng,
+        isLocationConfirmed: true,
         updatedAt: new Date(),
       })
       .where(eq(studentProfiles.id, student.id));
@@ -802,6 +878,7 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
         pickupArea: cleanArea,
         pickupLat: numLat,
         pickupLng: numLng,
+        isLocationConfirmed: true,
         updatedAt: new Date(),
       })
       .where(
@@ -831,17 +908,84 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
         pickupArea: cleanArea,
         latitude: numLat,
         longitude: numLng,
+        isLocationConfirmed: true,
       },
       location: {
         address: cleanAddress,
         area: cleanArea,
         latitude: numLat,
         longitude: numLng,
+        isLocationConfirmed: true,
       },
     });
   } catch (err: any) {
     console.error('Update pickup location error:', err);
     res.status(500).json({ error: 'Failed to update pickup location' });
+  }
+});
+
+// Update student destination (e.g. campus gate or campus building) with optional default save
+app.post('/api/student/update-destination', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { destinationAddress, destinationLat, destinationLng, saveAsDefault, scheduleDate } = req.body;
+
+    const studentRecord = await db
+      .select()
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, user.id));
+
+    if (studentRecord.length === 0) {
+      return res.status(404).json({ error: 'Student profile not found.' });
+    }
+
+    const student = studentRecord[0];
+    const targetDate = scheduleDate || new Date().toISOString().split('T')[0];
+    const dLat = typeof destinationLat === 'number' ? destinationLat : parseFloat(destinationLat) || UNIVERSITY_COORDS.lat;
+    const dLng = typeof destinationLng === 'number' ? destinationLng : parseFloat(destinationLng) || UNIVERSITY_COORDS.lng;
+    const dAddress = (destinationAddress && typeof destinationAddress === 'string' && destinationAddress.trim()) || 'Main University Campus Gate';
+
+    // 1. If saveAsDefault is true, persist to student profile
+    if (saveAsDefault) {
+      await db
+        .update(studentProfiles)
+        .set({
+          defaultDestinationAddress: dAddress,
+          defaultDestinationLat: dLat,
+          defaultDestinationLng: dLng,
+          updatedAt: new Date(),
+        })
+        .where(eq(studentProfiles.id, student.id));
+    }
+
+    // 2. Update active schedule for this target date
+    await db
+      .update(dailySchedules)
+      .set({
+        destinationAddress: dAddress,
+        destinationLat: dLat,
+        destinationLng: dLng,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(dailySchedules.studentId, student.id),
+          eq(dailySchedules.scheduleDate, targetDate)
+        )
+      );
+
+    res.json({
+      success: true,
+      message: 'Destination updated successfully.',
+      destination: {
+        address: dAddress,
+        lat: dLat,
+        lng: dLng,
+      },
+    });
+  } catch (err: any) {
+    console.error('Update destination error:', err);
+    res.status(500).json({ error: 'Failed to update destination' });
   }
 });
 
@@ -948,8 +1092,12 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
             address: s.schedule.pickupAddress,
             area: s.schedule.pickupArea,
             destination: s.schedule.destinationAddress,
+            destinationLat: s.schedule.destinationLat,
+            destinationLng: s.schedule.destinationLng,
             latitude: s.schedule.pickupLat,
             longitude: s.schedule.pickupLng,
+            isLocationConfirmed: Boolean(s.schedule.isLocationConfirmed || s.student.isLocationConfirmed),
+            classStartTime: s.schedule.classStartTime || '8:00 AM',
           },
         })),
       });
@@ -980,9 +1128,14 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
         date: r.schedule.scheduleDate,
         pickupTiming: r.schedule.pickupTiming,
         dropoffTiming: r.schedule.dropoffTiming,
+        classStartTime: r.schedule.classStartTime || '8:00 AM',
+        isScheduled: r.schedule.isScheduled ?? true,
+        isLocationConfirmed: Boolean(r.schedule.isLocationConfirmed || r.student.isLocationConfirmed),
         pickupAddress: r.schedule.pickupAddress,
         pickupArea: r.schedule.pickupArea,
-        destinationAddress: r.schedule.destinationAddress,
+        destinationAddress: r.schedule.destinationAddress || 'Main University Campus Gate',
+        destinationLat: r.schedule.destinationLat || UNIVERSITY_COORDS.lat,
+        destinationLng: r.schedule.destinationLng || UNIVERSITY_COORDS.lng,
         studentName: r.studentUser.fullName,
         studentPhone: r.studentUser.phone,
         studentId: r.student.studentIdNumber,
@@ -1093,6 +1246,21 @@ app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req:
       activeTripRecord = newT;
     }
 
+    // Check if already assigned to avoid duplicates
+    const existingAssignment = await db
+      .select()
+      .from(driverAssignments)
+      .where(
+        and(
+          eq(driverAssignments.scheduleId, sched.id),
+          eq(driverAssignments.tripId, activeTripRecord.id)
+        )
+      );
+
+    if (existingAssignment.length > 0) {
+      return res.status(400).json({ error: 'This ride request is already accepted and assigned.' });
+    }
+
     // Add assignment
     await db.insert(driverAssignments).values({
       tripId: activeTripRecord.id,
@@ -1100,6 +1268,12 @@ app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req:
       studentId: sched.studentId,
       status: 'accepted',
     });
+
+    // Update schedule status to accepted
+    await db
+      .update(dailySchedules)
+      .set({ status: 'accepted' })
+      .where(eq(dailySchedules.id, sched.id));
 
     res.json({
       message: `Ride accepted and added to your ${timing} ${type} trip.`,

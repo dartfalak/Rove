@@ -19,6 +19,10 @@ export interface StudentProfile {
   pickupArea: string;
   latitude: number;
   longitude: number;
+  isLocationConfirmed?: boolean;
+  defaultDestinationAddress?: string;
+  defaultDestinationLat?: number;
+  defaultDestinationLng?: number;
 }
 
 export interface DriverProfile {
@@ -45,10 +49,16 @@ export interface DailySchedule {
   scheduleDate: string;
   pickupTiming: string;
   dropoffTiming: string;
+  classStartTime?: string;
   pickupAddress: string;
   pickupArea: string;
   pickupLat: number;
   pickupLng: number;
+  destinationAddress?: string;
+  destinationLat?: number;
+  destinationLng?: number;
+  isLocationConfirmed?: boolean;
+  isScheduled?: boolean;
   status: 'scheduled' | 'cancelled';
   createdAt?: string;
   updatedAt?: string;

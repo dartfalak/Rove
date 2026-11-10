@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Clock,
   MapPin,
@@ -15,11 +15,21 @@ import {
   ArrowRight,
   Trash2,
   Building,
+  Crosshair,
+  Check,
+  Search,
+  X,
 } from 'lucide-react';
 import { User, StudentProfile, AssignedTrip } from '../types.ts';
-import { TransportationMap, MapMarker } from './TransportationMap.tsx';
+import { TransportationMap, MapMarker, RouteInfo } from './TransportationMap.tsx';
 import { LocationSearchInput, SelectedLocation } from './LocationSearchInput.tsx';
 import { GoogleMapsLocationPickerModal } from './GoogleMapsLocationPickerModal.tsx';
+import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from '../utils/pakistanBoundary.ts';
+import {
+  CLASS_START_TIMES,
+  POPULAR_CAMPUS_DESTINATIONS,
+  calculateSmartPickupSchedule,
+} from '../utils/rideScheduleHelper.ts';
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -40,21 +50,34 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [bookingError, setBookingError] = useState<string | null>(null);
 
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(null);
+  const [selectedClassStartTime, setSelectedClassStartTime] = useState<string>('8:00 AM');
   const [selectedPickupTiming, setSelectedPickupTiming] = useState<string>('8:00 AM');
   const [selectedDropoffTiming, setSelectedDropoffTiming] = useState<string>('3:00 PM');
 
-  // Pickup Location
+  // Route points & metrics for Live Transportation Route Map
+  const [routePoints, setRoutePoints] = useState<[number, number][]>([]);
+  const [routeInfo, setRouteInfo] = useState<RouteInfo | null>(null);
+  const [isLoadingRoute, setIsLoadingRoute] = useState<boolean>(false);
+  const hasManuallySelectedLocationRef = useRef<boolean>(false);
+
+  // Pickup Location & Precision
   const [pickupAddress, setPickupAddress] = useState<string>('');
   const [pickupArea, setPickupArea] = useState<string>('Islamabad');
   const [pickupLat, setPickupLat] = useState<number>(33.693);
   const [pickupLng, setPickupLng] = useState<number>(73.008);
+  const [isLocationConfirmed, setIsLocationConfirmed] = useState<boolean>(false);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
+  const [isLocatingQuick, setIsLocatingQuick] = useState<boolean>(false);
 
   // Destination Location
   const [destinationAddress, setDestinationAddress] = useState<string>('Main University Campus Gate');
   const [destinationLat, setDestinationLat] = useState<number>(33.6844);
   const [destinationLng, setDestinationLng] = useState<number>(73.0479);
+  const [isDestinationModalOpen, setIsDestinationModalOpen] = useState<boolean>(false);
+  const [destinationSaveAsDefault, setDestinationSaveAsDefault] = useState<boolean>(true);
 
   const [assignedPickupTrip, setAssignedPickupTrip] = useState<AssignedTrip | null>(null);
   const [assignedDropoffTrip, setAssignedDropoffTrip] = useState<AssignedTrip | null>(null);
@@ -67,19 +90,118 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
 
+  // Quick Locate Me using Browser Geolocation API with high accuracy & fresh reading
+  const handleQuickLocateMe = () => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser or device.');
+      return;
+    }
+
+    setIsLocatingQuick(true);
+    setBookingError(null);
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const accuracy = Math.round(pos.coords.accuracy);
+
+        // Validate that device GPS coordinate is inside Pakistan
+        if (!isLocationInPakistan(lat, lng)) {
+          setIsLocatingQuick(false);
+          setBookingError(PAKISTAN_LOCATION_ERROR_MSG);
+          alert(PAKISTAN_LOCATION_ERROR_MSG);
+          return;
+        }
+
+        setPickupLat(lat);
+        setPickupLng(lng);
+        setGpsAccuracy(accuracy);
+        hasManuallySelectedLocationRef.current = true;
+
+        try {
+          const res = await fetch(`/api/locations/reverse?lat=${lat}&lng=${lng}`);
+          if (res.ok) {
+            const data = await res.json();
+            if (data.address) setPickupAddress(data.address);
+            if (data.area) setPickupArea(data.area);
+          }
+        } catch (e) {
+          console.warn('Reverse geocode error:', e);
+        }
+
+        setIsLocatingQuick(false);
+        setSaveSuccess(`Fresh GPS reading locked (±${accuracy}m). Click "Choose on Map" to drag pin to your exact doorstep.`);
+        setTimeout(() => setSaveSuccess(null), 5000);
+        fetchDrivingRoute(lat, lng, destinationLat, destinationLng);
+      },
+      (err) => {
+        console.warn('GPS location error:', err);
+        setIsLocatingQuick(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          alert('Location access was denied. Please allow location permissions in your browser or select your location on the map.');
+        } else {
+          alert('Unable to acquire device GPS coordinates. Please click "Choose on Map" to place your pin.');
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 15000,
+      }
+    );
+  };
+
+  // Fetch real road driving route between pickup and campus destination
+  const fetchDrivingRoute = async (pLat: number, pLng: number, dLat: number, dLng: number) => {
+    if (!isLocationInPakistan(pLat, pLng) || !isLocationInPakistan(dLat, dLng)) {
+      return;
+    }
+    setIsLoadingRoute(true);
+    try {
+      const res = await fetch(
+        `/api/routes/directions?originLat=${pLat}&originLng=${pLng}&destLat=${dLat}&destLng=${dLng}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data.points && data.points.length > 0) {
+          setRoutePoints(data.points);
+          setRouteInfo({
+            distanceKm: data.distanceKm,
+            durationMinutes: data.durationMinutes,
+            formattedDistance: data.formattedDistance,
+            formattedDuration: data.formattedDuration,
+            summary: data.summary,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to load driving route directions:', err);
+    } finally {
+      setIsLoadingRoute(false);
+    }
+  };
+
   // Confirm exact pickup location from Google Maps picker and persist to database
   const handleConfirmExactPickupLocation = async (loc: {
     address: string;
     area: string;
     latitude: number;
     longitude: number;
+    saveAsDefault?: boolean;
   }) => {
+    if (!isLocationInPakistan(loc.latitude, loc.longitude)) {
+      setBookingError(PAKISTAN_LOCATION_ERROR_MSG);
+      throw new Error(PAKISTAN_LOCATION_ERROR_MSG);
+    }
+
     try {
       const res = await fetch('/api/student/update-pickup-location', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-uniride-user': currentUser.uid,
+          Authorization: `Bearer ${localStorage.getItem('rove_auth_token') || ''}`,
         },
         body: JSON.stringify({
           address: loc.address,
@@ -87,6 +209,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           latitude: loc.latitude,
           longitude: loc.longitude,
           scheduleDate: selectedDate,
+          saveAsDefault: loc.saveAsDefault !== false,
         }),
       });
 
@@ -95,11 +218,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         throw new Error(data.error || 'Failed to update pickup location');
       }
 
-      // Automatically update the Student Dashboard state without requiring page refresh
       setPickupAddress(loc.address);
       setPickupArea(loc.area);
       setPickupLat(loc.latitude);
       setPickupLng(loc.longitude);
+      setIsLocationConfirmed(true);
+      hasManuallySelectedLocationRef.current = true;
+      setBookingError(null);
 
       if (studentProfile) {
         setStudentProfile({
@@ -108,14 +233,60 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           pickupArea: loc.area,
           latitude: loc.latitude,
           longitude: loc.longitude,
+          isLocationConfirmed: true,
         });
       }
 
-      setSaveSuccess('Exact pickup location confirmed and saved to your profile!');
+      setSaveSuccess('Exact doorstep pickup location confirmed and saved to your profile!');
       setTimeout(() => setSaveSuccess(null), 4000);
+      fetchDrivingRoute(loc.latitude, loc.longitude, destinationLat, destinationLng);
     } catch (err: any) {
       console.error('Error confirming pickup location:', err);
       throw err;
+    }
+  };
+
+  // Select destination (campus gate or building)
+  const handleSelectDestination = async (dest: {
+    address: string;
+    lat: number;
+    lng: number;
+    saveAsDefault?: boolean;
+  }) => {
+    setDestinationAddress(dest.address);
+    setDestinationLat(dest.lat);
+    setDestinationLng(dest.lng);
+    setIsDestinationModalOpen(false);
+
+    try {
+      await fetch('/api/student/update-destination', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+        body: JSON.stringify({
+          destinationAddress: dest.address,
+          destinationLat: dest.lat,
+          destinationLng: dest.lng,
+          saveAsDefault: dest.saveAsDefault ?? true,
+          scheduleDate: selectedDate,
+        }),
+      });
+
+      if (dest.saveAsDefault && studentProfile) {
+        setStudentProfile({
+          ...studentProfile,
+          defaultDestinationAddress: dest.address,
+          defaultDestinationLat: dest.lat,
+          defaultDestinationLng: dest.lng,
+        });
+      }
+
+      setSaveSuccess(`Destination updated to "${dest.address}".`);
+      setTimeout(() => setSaveSuccess(null), 3000);
+    } catch (err) {
+      console.warn('Failed to update destination:', err);
     }
   };
 
@@ -152,22 +323,51 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         }
 
         if (data.schedule) {
+          setSelectedClassStartTime(data.schedule.classStartTime || '8:00 AM');
           setSelectedPickupTiming(data.schedule.pickupTiming);
           setSelectedDropoffTiming(data.schedule.dropoffTiming);
-          setPickupAddress(data.schedule.pickupAddress);
-          setPickupArea(data.schedule.pickupArea);
-          setPickupLat(data.schedule.pickupLat);
-          setPickupLng(data.schedule.pickupLng);
+
+          // Respect manually selected coordinates in current session, else load from schedule/student
+          if (!hasManuallySelectedLocationRef.current || !pickupAddress) {
+            const chosenAddress = data.schedule.pickupAddress || data.student?.homeAddress || '';
+            const chosenArea = data.schedule.pickupArea || data.student?.pickupArea || 'Islamabad';
+            const chosenLat = data.schedule.pickupLat || data.student?.latitude || 33.693;
+            const chosenLng = data.schedule.pickupLng || data.student?.longitude || 73.008;
+
+            if (chosenAddress) setPickupAddress(chosenAddress);
+            if (chosenArea) setPickupArea(chosenArea);
+            if (isLocationInPakistan(chosenLat, chosenLng)) {
+              setPickupLat(chosenLat);
+              setPickupLng(chosenLng);
+            }
+            setIsLocationConfirmed(Boolean(data.schedule.isLocationConfirmed || data.student?.isLocationConfirmed));
+          }
+
           if (data.schedule.destinationAddress) {
             setDestinationAddress(data.schedule.destinationAddress);
             setDestinationLat(data.schedule.destinationLat || 33.6844);
             setDestinationLng(data.schedule.destinationLng || 73.0479);
           }
         } else if (data.student) {
-          setPickupAddress(data.student.homeAddress);
-          setPickupArea(data.student.pickupArea);
-          setPickupLat(data.student.latitude);
-          setPickupLng(data.student.longitude);
+          if (!hasManuallySelectedLocationRef.current || !pickupAddress) {
+            if (data.student.homeAddress) {
+              setPickupAddress(data.student.homeAddress);
+            }
+            if (data.student.pickupArea) {
+              setPickupArea(data.student.pickupArea);
+            }
+            if (isLocationInPakistan(data.student.latitude, data.student.longitude)) {
+              setPickupLat(data.student.latitude);
+              setPickupLng(data.student.longitude);
+            }
+            setIsLocationConfirmed(Boolean(data.student.isLocationConfirmed));
+          }
+
+          if (data.student.defaultDestinationAddress) {
+            setDestinationAddress(data.student.defaultDestinationAddress);
+            setDestinationLat(data.student.defaultDestinationLat || 33.6844);
+            setDestinationLng(data.student.defaultDestinationLng || 73.0479);
+          }
         }
 
         setAssignedPickupTrip(data.assignedPickupTrip);
@@ -192,7 +392,34 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     return () => clearInterval(interval);
   }, [selectedDate, currentUser.uid]);
 
+  // Dynamic Journey Schedule Calculation
+  const scheduleCalc = calculateSmartPickupSchedule(
+    pickupLat,
+    pickupLng,
+    destinationLat,
+    destinationLng,
+    selectedClassStartTime
+  );
+
+  // 1-Click Ride Booking with strict location validation
   const handleSaveSchedule = async () => {
+    setBookingError(null);
+
+    // Validate location existence: either in state or saved in profile
+    const effectiveAddress = pickupAddress?.trim() || studentProfile?.homeAddress?.trim();
+    const effectiveLat = pickupLat || studentProfile?.latitude;
+    const effectiveLng = pickupLng || studentProfile?.longitude;
+
+    if (!effectiveAddress || !effectiveLat || !effectiveLng) {
+      setBookingError('Please select location');
+      return;
+    }
+
+    if (!isLocationInPakistan(effectiveLat, effectiveLng)) {
+      setBookingError(PAKISTAN_LOCATION_ERROR_MSG);
+      return;
+    }
+
     setSaving(true);
     setSaveSuccess(null);
     try {
@@ -201,28 +428,38 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         headers: {
           'Content-Type': 'application/json',
           'x-uniride-user': currentUser.uid,
+          Authorization: `Bearer ${localStorage.getItem('rove_auth_token') || ''}`,
         },
         body: JSON.stringify({
           scheduleDate: selectedDate,
-          pickupTiming: selectedPickupTiming,
+          classStartTime: selectedClassStartTime,
+          pickupTiming: scheduleCalc.suggestedPickupTime,
           dropoffTiming: selectedDropoffTiming,
-          pickupAddress,
+          pickupAddress: effectiveAddress,
           pickupArea,
-          pickupLat,
-          pickupLng,
+          pickupLat: effectiveLat,
+          pickupLng: effectiveLng,
           destinationAddress,
           destinationLat,
           destinationLng,
+          isLocationConfirmed: isLocationConfirmed || Boolean(studentProfile?.isLocationConfirmed),
+          saveAsDefaultPickup: true,
+          saveAsDefaultDestination: true,
         }),
       });
 
-      if (res.ok) {
-        setSaveSuccess('Ride scheduled successfully and van assigned!');
-        await fetchSchedule(selectedDate);
-        setTimeout(() => setSaveSuccess(null), 4000);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to book ride');
       }
-    } catch (err) {
+
+      setSaveSuccess(`Ride booked successfully for your ${selectedClassStartTime} class! Suggested pickup: ${scheduleCalc.suggestedPickupTime} (Arrival target: ${scheduleCalc.targetArrivalTime}).`);
+      await fetchSchedule(selectedDate);
+      fetchDrivingRoute(effectiveLat, effectiveLng, destinationLat, destinationLng);
+      setTimeout(() => setSaveSuccess(null), 5000);
+    } catch (err: any) {
       console.error('Failed to save schedule:', err);
+      setBookingError(err.message || 'Failed to book ride');
     } finally {
       setSaving(false);
     }
@@ -385,29 +622,36 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             </div>
 
-            {/* REAL LOCATION SEARCH: PICKUP LOCATION */}
-            <div className="mb-5">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-rose-500" />
-                <span>Pickup Location</span>
-              </label>
+            {/* 1. SMART PICKUP LOCATION */}
+            <div className="mb-6">
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-rose-500" />
+                  <span>1. Pickup Location</span>
+                </label>
 
-              {/* Clean Single-Button Pickup Location Card */}
-              <div
-                onClick={() => setIsMapPickerOpen(true)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setIsMapPickerOpen(true);
-                  }
-                }}
-                className="w-full text-left bg-white hover:bg-slate-50 border border-slate-300 hover:border-blue-500 rounded-2xl p-4 cursor-pointer transition-all shadow-xs hover:shadow-md group focus:outline-none focus:ring-2 focus:ring-blue-500"
-                title="Click Choose on Map to select your exact pickup location"
-              >
+                {/* Accuracy Status Badge */}
+                {isLocationConfirmed ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Confirmed Doorstep Pin</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Approximate GPS Area</span>
+                  </span>
+                )}
+              </div>
+
+              {/* Interactive Pickup Location Card */}
+              <div className="w-full bg-white border border-slate-300 rounded-2xl p-4 shadow-xs hover:border-blue-500 transition-all">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div
+                    onClick={() => setIsMapPickerOpen(true)}
+                    className="flex items-start gap-3 min-w-0 flex-1 cursor-pointer group"
+                    title="Click to view or adjust exact doorstep pin"
+                  >
                     <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0 group-hover:bg-rose-100 group-hover:scale-105 transition shadow-2xs">
                       <MapPin className="w-5 h-5" />
                     </div>
@@ -424,74 +668,167 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             {pickupArea}
                           </span>
                         )}
+                        {gpsAccuracy !== null && (
+                          <span className="text-[11px] text-slate-500 font-sans">
+                            (Device GPS: ±{gpsAccuracy}m)
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* ONE Single Interactive Button */}
+                  {/* Dual Action Controls: Quick Locate Me & Choose on Map */}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleQuickLocateMe}
+                      disabled={isLocatingQuick}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition shadow-2xs disabled:opacity-50 cursor-pointer"
+                      title="Request fresh high-accuracy device GPS reading"
+                    >
+                      <Crosshair className={`w-3.5 h-3.5 text-blue-600 ${isLocatingQuick ? 'animate-spin' : ''}`} />
+                      <span>{isLocatingQuick ? 'Locating...' : 'Locate Me'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsMapPickerOpen(true)}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all shrink-0 cursor-pointer"
+                      title="Open interactive Google Map to place pin on exact house entrance"
+                    >
+                      <MapPin className="w-4 h-4 text-white" />
+                      <span>Choose on Map</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. SMART DESTINATION SYSTEM */}
+            <div className="mb-6">
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <Building className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>2. Drop-Off Destination</span>
+                </label>
+                <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">
+                  Auto-Selected Default
+                </span>
+              </div>
+
+              <div className="w-full bg-white border border-slate-300 rounded-2xl p-4 shadow-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center shrink-0 shadow-2xs">
+                      <Building className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                        {destinationAddress}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-1 font-mono">
+                        Coordinates: {destinationLat.toFixed(5)}, {destinationLng.toFixed(5)}
+                      </div>
+                    </div>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsMapPickerOpen(true);
-                    }}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all shrink-0 cursor-pointer"
-                    title="Open interactive Google Map to choose exact pickup location"
+                    onClick={() => setIsDestinationModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-300 hover:border-indigo-300 rounded-xl text-xs font-bold transition shadow-2xs shrink-0 cursor-pointer"
+                    title="Change to another campus gate, building, or address"
                   >
-                    <MapPin className="w-4 h-4 text-white" />
-                    <span>Choose on Map</span>
+                    <Search className="w-3.5 h-3.5" />
+                    <span>Change Destination</span>
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* REAL LOCATION SEARCH: DESTINATION LOCATION */}
+            {/* 3. AUTOMATIC SCHEDULED PICKUP SYSTEM */}
             <div className="mb-6">
-              <LocationSearchInput
-                label="Drop-Off Destination"
-                placeholder="Search destination address..."
-                initialValue={destinationAddress}
-                showCurrentLocationBtn={false}
-                onSelect={(loc: SelectedLocation) => {
-                  setDestinationAddress(loc.address);
-                  setDestinationLat(loc.latitude);
-                  setDestinationLng(loc.longitude);
-                }}
-              />
-            </div>
-
-            {/* PICKUP TIMINGS */}
-            <div className="mb-6">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                Morning Pickup Timing
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-blue-600" />
+                  <span>3. Class Start Time</span>
+                </span>
+                <span className="text-[11px] text-blue-600 font-semibold lowercase">
+                  Asia/Karachi PKT
+                </span>
               </label>
-              <div className="grid grid-cols-3 gap-3">
-                {PICKUP_OPTIONS.map((time) => {
-                  const isSelected = selectedPickupTiming === time;
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
+                {CLASS_START_TIMES.map((item) => {
+                  const isSelected = selectedClassStartTime === item.time;
                   return (
                     <button
-                      key={time}
+                      key={item.time}
                       type="button"
-                      onClick={() => setSelectedPickupTiming(time)}
-                      className={`p-3.5 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${
+                      onClick={() => setSelectedClassStartTime(item.time)}
+                      className={`p-3 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${
                         isSelected
                           ? 'border-blue-600 bg-blue-50/70 text-blue-900 shadow-sm ring-2 ring-blue-500/20'
                           : 'border-slate-200 hover:border-slate-300 bg-white text-slate-700'
                       }`}
                     >
                       <Clock className={`w-4 h-4 ${isSelected ? 'text-blue-600' : 'text-slate-400'}`} />
-                      <span className="font-bold text-sm">{time}</span>
-                      <span className="text-[10px] text-slate-500">To Campus</span>
+                      <span className="font-bold text-sm">{item.time}</span>
+                      <span className="text-[10px] text-slate-500">{item.label}</span>
                     </button>
                   );
                 })}
               </div>
+
+              {/* Intelligent Journey Estimation Card */}
+              <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                      Rove Smart Scheduling Engine
+                    </span>
+                  </div>
+
+                  {scheduleCalc.trafficMultiplier > 1.0 && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                      <span>Morning Rush Factor (+25% buffer)</span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+                  <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
+                    <div className="text-[10px] text-slate-500 font-semibold uppercase">Route Distance</div>
+                    <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.distanceKm} km</div>
+                    <div className="text-[10px] text-slate-400">Doorstep to Campus</div>
+                  </div>
+
+                  <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
+                    <div className="text-[10px] text-slate-500 font-semibold uppercase">Est. Transit Time</div>
+                    <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.travelMinutes} mins</div>
+                    <div className="text-[10px] text-slate-400">Traffic-adjusted</div>
+                  </div>
+
+                  <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
+                    <div className="text-[10px] text-slate-500 font-semibold uppercase">Campus Arrival</div>
+                    <div className="font-extrabold text-blue-700 text-sm mt-0.5">{scheduleCalc.targetArrivalTime}</div>
+                    <div className="text-[10px] text-blue-600 font-medium">15m before class</div>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-blue-200/60 flex items-center justify-between text-xs font-semibold text-blue-900">
+                  <span>Calculated Suggested Pickup Time:</span>
+                  <span className="text-base font-extrabold text-blue-700 bg-white px-3 py-1 rounded-lg border border-blue-200 shadow-2xs">
+                    {scheduleCalc.suggestedPickupTime}
+                  </span>
+                </div>
+              </div>
             </div>
 
-            {/* DROPOFF TIMINGS */}
+            {/* AFTERNOON RETURN DROPOFF TIMING */}
             <div className="mb-6">
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                Afternoon Drop-Off Timing
+                Afternoon Return Drop-Off Timing
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 {DROPOFF_OPTIONS.map((time) => {
@@ -516,26 +853,35 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             </div>
 
-            {/* Action Button */}
+            {/* 1-CLICK "BOOK MY RIDE" ACTION BUTTON */}
             <div className="pt-2">
+              {bookingError && (
+                <div className="mb-3 p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{bookingError}</span>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={handleSaveSchedule}
-                disabled={saving || !pickupAddress}
-                className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md shadow-blue-500/20 transition flex items-center justify-center gap-2 disabled:opacity-50"
+                disabled={saving}
+                className="w-full py-4 px-4 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-extrabold rounded-2xl shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center gap-2.5 disabled:opacity-50 cursor-pointer"
               >
                 {saving ? (
                   <span className="inline-block animate-spin mr-2">⏳</span>
                 ) : (
                   <Sparkles className="w-5 h-5 text-blue-200" />
                 )}
-                Confirm & Request Daily Ride for {selectedDate}
+                <span>
+                  Book My Ride for {selectedClassStartTime} Class (Pickup at {scheduleCalc.suggestedPickupTime})
+                </span>
               </button>
 
               {saveSuccess && (
-                <div className="mt-3 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex items-center gap-2">
+                <div className="mt-3 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  {saveSuccess}
+                  <span>{saveSuccess}</span>
                 </div>
               )}
             </div>
@@ -698,26 +1044,23 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <Navigation className="w-4 h-4 text-blue-600" />
                 Live Transportation Route Map
               </h3>
-              <span className="text-xs text-slate-500">Live GPS sync</span>
+              <span className="text-xs text-slate-500">
+                {isDriverSharing ? 'Driver Live On Road' : 'Live GPS Sync'}
+              </span>
             </div>
 
             <TransportationMap
               markers={mapMarkers}
+              routePoints={routePoints}
+              routeInfo={routeInfo}
               showRouteLine={true}
-              className="h-80 w-full rounded-xl overflow-hidden border border-slate-200"
+              isActiveRide={Boolean(
+                activeTrip ||
+                (recentRides && recentRides.some((r) => r.scheduleDate === selectedDate && r.status !== 'cancelled'))
+              )}
+              emptyMessage={`No active ride scheduled for ${selectedDate}. Book your daily ride above to view your confirmed pickup location, driving route to campus, and real-time assigned driver tracking.`}
+              className="h-96 w-full rounded-xl overflow-hidden border border-slate-200 relative"
             />
-
-            <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" /> Pickup Location
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Driver Van
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block" /> Destination Hub
-              </span>
-            </div>
           </div>
         </div>
       </div>
@@ -844,6 +1187,111 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         initialArea={pickupArea}
         onConfirmLocation={handleConfirmExactPickupLocation}
       />
+
+      {/* SMART DESTINATION SELECTION MODAL */}
+      {isDestinationModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center">
+                  <Building className="w-5 h-5 text-indigo-600" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Select Campus Destination</h3>
+                  <p className="text-xs text-slate-500">Pick a popular campus gate or search any university building</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDestinationModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Popular Campus Gates 1-Click Options */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
+                Popular Campus Gates & Hubs
+              </label>
+              <div className="space-y-2">
+                {POPULAR_CAMPUS_DESTINATIONS.map((dest) => {
+                  const isSelected = destinationAddress === dest.name;
+                  return (
+                    <button
+                      key={dest.id}
+                      type="button"
+                      onClick={() =>
+                        handleSelectDestination({
+                          address: dest.name,
+                          lat: dest.lat,
+                          lng: dest.lng,
+                          saveAsDefault: destinationSaveAsDefault,
+                        })
+                      }
+                      className={`w-full p-3 rounded-xl border text-left transition flex items-start gap-3 ${
+                        isSelected
+                          ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950 ring-2 ring-indigo-500/20'
+                          : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <Building className={`w-4 h-4 mt-0.5 shrink-0 ${isSelected ? 'text-indigo-600' : 'text-slate-400'}`} />
+                      <div className="flex-1 min-w-0">
+                        <div className="font-bold text-xs sm:text-sm truncate">{dest.name}</div>
+                        <div className="text-[11px] text-slate-500 truncate">{dest.description}</div>
+                      </div>
+                      {isSelected && <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Custom Location Search */}
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
+                Or Search Specific University Building
+              </label>
+              <LocationSearchInput
+                label=""
+                placeholder="Type campus department, hall, or gate..."
+                initialValue={destinationAddress}
+                showCurrentLocationBtn={false}
+                onSelect={(loc: SelectedLocation) => {
+                  handleSelectDestination({
+                    address: loc.address,
+                    lat: loc.latitude,
+                    lng: loc.longitude,
+                    saveAsDefault: destinationSaveAsDefault,
+                  });
+                }}
+              />
+            </div>
+
+            {/* Save as default toggle */}
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+              <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={destinationSaveAsDefault}
+                  onChange={(e) => setDestinationSaveAsDefault(e.target.checked)}
+                  className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 border-slate-300"
+                />
+                <span>Save as my default campus destination</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setIsDestinationModalOpen(false)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

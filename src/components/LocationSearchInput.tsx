@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { MapPin, Navigation, Search, Loader2, X } from 'lucide-react';
+import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from '../utils/pakistanBoundary.ts';
 
 export interface SelectedLocation {
   address: string;
@@ -90,6 +91,12 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
   };
 
   const handleSelectSuggestion = (item: any) => {
+    if (!isLocationInPakistan(item.latitude, item.longitude)) {
+      setErrorMsg(PAKISTAN_LOCATION_ERROR_MSG);
+      return;
+    }
+
+    setErrorMsg(null);
     const fullAddress = item.displayName || item.primaryName;
     setQuery(fullAddress);
     setIsOpen(false);
@@ -117,6 +124,12 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
       async (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
+
+        if (!isLocationInPakistan(lat, lng)) {
+          setErrorMsg(PAKISTAN_LOCATION_ERROR_MSG);
+          setDetectingGps(false);
+          return;
+        }
 
         try {
           const res = await fetch(`/api/locations/reverse?lat=${lat}&lng=${lng}`);

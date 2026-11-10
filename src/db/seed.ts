@@ -1,4 +1,4 @@
-import { db } from './index.ts';
+import { createPool, db } from './index.ts';
 import {
   driverLocations,
   driverProfiles,

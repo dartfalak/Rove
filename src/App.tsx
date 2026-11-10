@@ -184,13 +184,6 @@ export default function App() {
       <footer className="bg-white border-t border-slate-200 py-6 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <p>© 2026 Rove • University Pick & Drop Transportation Platform</p>
-          <div className="flex items-center gap-4 text-slate-400">
-            <span>Real Location Geocoding API</span>
-            <span>•</span>
-            <span>Strict Role Access Control</span>
-            <span>•</span>
-            <span>Cloud SQL PostgreSQL</span>
-          </div>
         </div>
       </footer>
 

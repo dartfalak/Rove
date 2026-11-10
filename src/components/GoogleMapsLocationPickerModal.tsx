@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import L from 'leaflet';
+import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from '../utils/pakistanBoundary.ts';
 
 interface GoogleMapsLocationPickerModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ interface GoogleMapsLocationPickerModalProps {
     area: string;
     latitude: number;
     longitude: number;
+    saveAsDefault?: boolean;
   }) => Promise<void> | void;
 }
 
@@ -56,6 +58,7 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [isManualPin, setIsManualPin] = useState<boolean>(false);
 
+  const [saveAsDefault, setSaveAsDefault] = useState<boolean>(true);
   const [mapType, setMapType] = useState<'streets' | 'satellite' | 'hybrid'>('hybrid');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [suggestions, setSuggestions] = useState<any[]>([]);
@@ -91,8 +94,10 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
   // Sync coords when opened and acquire high-accuracy location
   useEffect(() => {
     if (isOpen) {
-      const startLat = !isNaN(initialLat) && initialLat !== 0 ? initialLat : 33.4847;
-      const startLng = !isNaN(initialLng) && initialLng !== 0 ? initialLng : 73.1146;
+      const rawLat = !isNaN(initialLat) && initialLat !== 0 ? initialLat : 33.4847;
+      const rawLng = !isNaN(initialLng) && initialLng !== 0 ? initialLng : 73.1146;
+      const startLat = isLocationInPakistan(rawLat, rawLng) ? rawLat : 33.6844;
+      const startLng = isLocationInPakistan(rawLat, rawLng) ? rawLng : 73.0479;
       setCoords({ lat: startLat, lng: startLng });
       setAddress(initialAddress);
       setArea(initialArea);
@@ -220,6 +225,15 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
 
         setGpsStatus(`Acquiring satellite lock #${samplesCount}... (Current: ±${Math.round(currentAccuracy)}m)`);
 
+        // Check if GPS reading is inside Pakistan boundary
+        if (!isLocationInPakistan(currentLat, currentLng)) {
+          setGpsStatus('GPS location detected outside Pakistan. Please place pin within Pakistan.');
+          setErrorMsg(PAKISTAN_LOCATION_ERROR_MSG);
+          return;
+        }
+
+        setErrorMsg(null);
+
         // Check if this reading is better than previous readings
         if (!bestReading || currentAccuracy < bestReading.accuracy) {
           bestReading = {
@@ -276,6 +290,9 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
           center: [coords.lat, coords.lng],
           zoom: 18,
           maxZoom: 21,
+          minZoom: 5,
+          maxBounds: L.latLngBounds([23.5, 60.5], [37.2, 77.5]),
+          maxBoundsViscosity: 0.9,
           zoomControl: false,
           attributionControl: true,
         });
@@ -322,6 +339,15 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
           const newLatLng = e.target.getLatLng();
           const newLat = Number(newLatLng.lat.toFixed(6));
           const newLng = Number(newLatLng.lng.toFixed(6));
+
+          // Validate Pakistan boundary
+          if (!isLocationInPakistan(newLat, newLng)) {
+            setErrorMsg(PAKISTAN_LOCATION_ERROR_MSG);
+            marker.setLatLng([coords.lat, coords.lng]);
+            return;
+          }
+
+          setErrorMsg(null);
           setCoords({ lat: newLat, lng: newLng });
           setIsManualPin(true);
           performReverseGeocode(newLat, newLng);
@@ -336,6 +362,14 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
         map.on('click', (e) => {
           const newLat = Number(e.latlng.lat.toFixed(6));
           const newLng = Number(e.latlng.lng.toFixed(6));
+
+          // Validate Pakistan boundary
+          if (!isLocationInPakistan(newLat, newLng)) {
+            setErrorMsg(PAKISTAN_LOCATION_ERROR_MSG);
+            return;
+          }
+
+          setErrorMsg(null);
           marker.setLatLng([newLat, newLng]);
           setCoords({ lat: newLat, lng: newLng });
           setIsManualPin(true);
@@ -402,6 +436,13 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
   const handleSelectSuggestion = (item: any) => {
     const lat = Number(item.latitude.toFixed(6));
     const lng = Number(item.longitude.toFixed(6));
+
+    if (!isLocationInPakistan(lat, lng)) {
+      setErrorMsg(PAKISTAN_LOCATION_ERROR_MSG);
+      return;
+    }
+
+    setErrorMsg(null);
     const selectedAddress = item.displayName || item.primaryName;
     const selectedArea = item.primaryName || item.secondaryName || 'Selected Area';
 
@@ -425,6 +466,11 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
 
   // Confirm and Save Exact Location
   const handleConfirm = async () => {
+    if (!isLocationInPakistan(coords.lat, coords.lng)) {
+      setErrorMsg(PAKISTAN_LOCATION_ERROR_MSG);
+      return;
+    }
+
     setIsSaving(true);
     setErrorMsg(null);
     try {
@@ -433,6 +479,7 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
         area: area || 'Selected Pickup Zone',
         latitude: coords.lat,
         longitude: coords.lng,
+        saveAsDefault,
       });
 
       setSaveSuccess('Exact pickup location confirmed and saved!');
@@ -527,10 +574,10 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
               onClick={acquireHighAccuracyGPS}
               disabled={isLocating}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-xs font-bold rounded-xl transition shadow-2xs disabled:opacity-50"
-              title="Acquire device high-precision GPS lock"
+              title="Acquire fresh device high-precision GPS lock"
             >
-              <Navigation className={`w-3.5 h-3.5 text-blue-600 ${isLocating ? 'animate-spin' : ''}`} />
-              <span>{isLocating ? 'Locking GPS...' : 'Acquire Best GPS'}</span>
+              <Crosshair className={`w-3.5 h-3.5 text-blue-600 ${isLocating ? 'animate-spin' : ''}`} />
+              <span>{isLocating ? 'Acquiring GPS...' : 'Locate Me'}</span>
             </button>
 
             <div className="flex items-center bg-slate-200/80 p-0.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700">
@@ -699,6 +746,22 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
                 )}
               </button>
             </div>
+          </div>
+
+          {/* Default Location Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+            <label className="flex items-center gap-2 cursor-pointer select-none text-slate-700 font-semibold">
+              <input
+                type="checkbox"
+                checked={saveAsDefault}
+                onChange={(e) => setSaveAsDefault(e.target.checked)}
+                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300"
+              />
+              <span>Save as my default pickup location for future bookings</span>
+            </label>
+            <span className="text-[11px] text-slate-400">
+              Never overwritten by approximate GPS
+            </span>
           </div>
 
           {/* Feedback Alerts */}

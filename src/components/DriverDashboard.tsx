@@ -20,6 +20,7 @@ import {
   AlertCircle,
   X,
   ExternalLink,
+  Building,
 } from 'lucide-react';
 import { User, DriverTrip, Vehicle, DriverProfile } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
@@ -59,6 +60,11 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     timing?: string;
     phone?: string;
     scheduleId?: number;
+    isLocationConfirmed?: boolean;
+    classStartTime?: string;
+    destinationAddress?: string;
+    destinationLat?: number;
+    destinationLng?: number;
   } | null>(null);
 
   const [locationErrorModal, setLocationErrorModal] = useState<{
@@ -205,6 +211,11 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       timing: req.pickupTiming ? `Pickup: ${req.pickupTiming}` : undefined,
       phone: req.studentPhone,
       scheduleId: req.scheduleId,
+      isLocationConfirmed: Boolean(req.isLocationConfirmed),
+      classStartTime: req.classStartTime || '8:00 AM',
+      destinationAddress: req.destinationAddress || 'Main University Campus Gate',
+      destinationLat: req.destinationLat,
+      destinationLng: req.destinationLng,
     });
   };
 
@@ -241,6 +252,9 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       lat: numLat,
       lng: numLng,
       phone: stop.student?.phone,
+      isLocationConfirmed: Boolean(stop.student?.isLocationConfirmed),
+      classStartTime: stop.student?.classStartTime || '8:00 AM',
+      destinationAddress: stop.student?.destination || 'Main University Campus Gate',
     });
   };
 
@@ -391,19 +405,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
               <Car className="w-4 h-4 text-emerald-400" />
               Driver Transportation Terminal
             </span>
-
-            {/* Availability Badge & Toggle */}
-            <button
-              onClick={handleToggleAvailability}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition border ${
-                isAvailable
-                  ? 'bg-emerald-500/30 text-emerald-300 border-emerald-400/50 hover:bg-emerald-500/40'
-                  : 'bg-amber-500/30 text-amber-300 border-amber-400/50 hover:bg-amber-500/40'
-              }`}
-            >
-              <Power className="w-3.5 h-3.5" />
-              {isAvailable ? 'Status: Available for Rides' : 'Status: Offline / Break'}
-            </button>
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
@@ -418,10 +419,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
             <span>•</span>
             <span className="flex items-center gap-1.5">
               <Phone className="w-4 h-4 text-emerald-400" /> {driverProfile?.phone || currentUser.phone}
-            </span>
-            <span>•</span>
-            <span className="bg-slate-700/60 px-2.5 py-0.5 rounded-md text-xs text-indigo-200">
-              Campus Shuttle Van ({vehicle?.capacity || 14} Seats)
             </span>
           </div>
         </div>
@@ -544,23 +541,56 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
             {incomingRequests.map((req) => (
               <div
                 key={req.scheduleId}
-                className="p-4 bg-slate-50 hover:bg-slate-100/70 border border-slate-200 rounded-xl transition flex flex-col justify-between gap-3"
+                className="p-4 bg-slate-50 hover:bg-slate-100/70 border border-slate-200 rounded-xl transition flex flex-col justify-between gap-3 shadow-2xs"
               >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-bold text-sm text-slate-900">{req.studentName}</h4>
-                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.2 rounded bg-slate-200 text-slate-700">
-                      ID: {req.studentId || 'Student'}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h4 className="font-bold text-sm text-slate-900 truncate">{req.studentName}</h4>
+                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shrink-0">
+                        ID: {req.studentId || 'Student'}
+                      </span>
+                    </div>
+
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 shrink-0">
+                      Scheduled Ride
                     </span>
                   </div>
 
-                  <p className="text-xs text-slate-600 mt-1 flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                    <span className="truncate">{req.pickupAddress}</span>
+                  {/* Confirmed vs Approximate Location Badge */}
+                  <div className="flex items-center gap-2">
+                    {req.isLocationConfirmed ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                        <span>Doorstep Confirmed Pin</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
+                        <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
+                        <span>Approximate GPS Area</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Pickup Address */}
+                  <p className="text-xs text-slate-700 flex items-start gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                    <span className="truncate font-medium">{req.pickupAddress}</span>
                   </p>
 
-                  <div className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-slate-700">
-                    <span className="bg-blue-100 text-blue-800 px-2 py-0.5 rounded">
+                  {/* Destination Address */}
+                  <p className="text-xs text-slate-600 flex items-start gap-1.5">
+                    <Building className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                    <span className="truncate font-medium">{req.destinationAddress || 'Main University Campus Gate'}</span>
+                  </p>
+
+                  {/* Timings */}
+                  <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-700">
+                    <span className="bg-blue-100 text-blue-800 px-2 py-0.5 rounded flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-blue-600" />
+                      Class: {req.classStartTime || '8:00 AM'}
+                    </span>
+                    <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
                       Pickup: {req.pickupTiming}
                     </span>
                     <span className="bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded">
@@ -590,20 +620,29 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                   </div>
 
                   <div className="flex items-center gap-1.5 flex-1 justify-end">
-                    <button
-                      onClick={() => handleAcceptRide(req.scheduleId, 'pickup')}
-                      disabled={acceptingId === req.scheduleId}
-                      className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
-                    >
-                      {acceptingId === req.scheduleId ? 'Accepting...' : 'Accept Pickup'}
-                    </button>
-                    <button
-                      onClick={() => handleAcceptRide(req.scheduleId, 'dropoff')}
-                      disabled={acceptingId === req.scheduleId}
-                      className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
-                    >
-                      Accept Dropoff
-                    </button>
+                    {req.status === 'accepted' ? (
+                      <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-[11px] font-bold border border-emerald-200 flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        Ride Accepted
+                      </span>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => handleAcceptRide(req.scheduleId, 'pickup')}
+                          disabled={acceptingId === req.scheduleId}
+                          className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
+                        >
+                          {acceptingId === req.scheduleId ? 'Accepting...' : 'Accept Pickup'}
+                        </button>
+                        <button
+                          onClick={() => handleAcceptRide(req.scheduleId, 'dropoff')}
+                          disabled={acceptingId === req.scheduleId}
+                          className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
+                        >
+                          Accept Dropoff
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -842,23 +881,54 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
             <div className="p-5 space-y-4 overflow-y-auto">
               {/* Student Location Meta Info */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="space-y-1">
-                  <div className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-rose-600 shrink-0" />
+                <div className="space-y-1.5 flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedStudentLocation.isLocationConfirmed ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Confirmed Doorstep Pin</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                        <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Approximate GPS Area</span>
+                      </span>
+                    )}
+
+                    {selectedStudentLocation.classStartTime && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                        <Clock className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Class: {selectedStudentLocation.classStartTime}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="font-bold text-slate-900 text-sm flex items-start gap-2">
+                    <MapPin className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                     <span>{selectedStudentLocation.address}</span>
                   </div>
-                  {selectedStudentLocation.area && (
-                    <div className="text-slate-500 font-medium">
-                      Area / Sector: {selectedStudentLocation.area}
+
+                  {selectedStudentLocation.destinationAddress && (
+                    <div className="text-slate-700 font-medium flex items-center gap-1.5">
+                      <Building className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      <span>Drop-Off: {selectedStudentLocation.destinationAddress}</span>
                     </div>
                   )}
+
+                  {selectedStudentLocation.area && (
+                    <div className="text-slate-500 font-medium">
+                      Sector / Area: {selectedStudentLocation.area}
+                    </div>
+                  )}
+
                   {selectedStudentLocation.timing && (
                     <div className="text-blue-700 font-semibold">
                       {selectedStudentLocation.timing}
                     </div>
                   )}
+
                   <div className="text-[11px] font-mono text-slate-500">
-                    GPS Coordinates: {selectedStudentLocation.lat.toFixed(6)}, {selectedStudentLocation.lng.toFixed(6)}
+                    Exact Coordinates: {selectedStudentLocation.lat.toFixed(6)}, {selectedStudentLocation.lng.toFixed(6)}
                   </div>
                 </div>
 

@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import { Navigation, Car, MapPin, Compass, AlertCircle, RefreshCw, ZoomIn, ZoomOut, CheckCircle2 } from 'lucide-react';
 
 export interface MapMarker {
   id: string | number;
@@ -11,15 +12,28 @@ export interface MapMarker {
   badge?: string;
   heading?: number;
   isSharing?: boolean;
+  speed?: number;
+}
+
+export interface RouteInfo {
+  distanceKm: number;
+  durationMinutes: number;
+  formattedDistance: string;
+  formattedDuration: string;
+  summary?: string;
 }
 
 interface TransportationMapProps {
   center?: [number, number];
   zoom?: number;
   markers: MapMarker[];
+  routePoints?: [number, number][];
+  routeInfo?: RouteInfo | null;
   showRouteLine?: boolean;
   className?: string;
   interactive?: boolean;
+  isActiveRide?: boolean;
+  emptyMessage?: string;
   onSelectLocation?: (lat: number, lng: number) => void;
 }
 
@@ -27,120 +41,198 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
   center = [33.6844, 73.0479],
   zoom = 13,
   markers = [],
+  routePoints = [],
+  routeInfo = null,
   showRouteLine = true,
-  className = 'h-96 w-full rounded-xl overflow-hidden shadow-sm border border-slate-200',
+  className = 'h-96 w-full rounded-2xl overflow-hidden shadow-sm border border-slate-200 relative',
   interactive = true,
+  isActiveRide = true,
+  emptyMessage = 'No active ride scheduled for this date. Book your daily ride above to view your confirmed pickup location, road route, and real-time assigned driver tracking.',
   onSelectLocation,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const layersGroupRef = useRef<L.LayerGroup | null>(null);
-  const polylineRef = useRef<L.Polyline | null>(null);
+  const polylineGlowRef = useRef<L.Polyline | null>(null);
+  const polylineMainRef = useRef<L.Polyline | null>(null);
+  const driverMarkerRef = useRef<L.Marker | null>(null);
+
+  const [mapReady, setMapReady] = useState(false);
+
+  // If no ride is active, render an informative empty state
+  if (!isActiveRide) {
+    return (
+      <div className={`${className} bg-slate-50 flex flex-col items-center justify-center p-8 text-center`}>
+        <div className="w-16 h-16 rounded-3xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mb-4 shadow-sm">
+          <Navigation className="w-8 h-8 text-blue-600" />
+        </div>
+        <h4 className="text-base font-bold text-slate-900 mb-1">Live Transportation Map Standby</h4>
+        <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">{emptyMessage}</p>
+        <div className="mt-4 flex items-center gap-3 text-[11px] text-slate-400 font-medium">
+          <span className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-rose-500" /> Doorstep Pickup
+          </span>
+          <span>•</span>
+          <span className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-blue-600" /> Driving Route
+          </span>
+          <span>•</span>
+          <span className="flex items-center gap-1">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" /> Live Van GPS
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   // Initialize Map
   useEffect(() => {
-    if (!mapContainerRef.current || mapInstanceRef.current) return;
+    if (!mapContainerRef.current) return;
 
-    const map = L.map(mapContainerRef.current, {
-      center,
-      zoom,
-      zoomControl: interactive,
-      dragging: interactive,
-      touchZoom: interactive,
-      scrollWheelZoom: interactive,
-    });
-
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-      subdomains: 'abcd',
-      maxZoom: 19,
-    }).addTo(map);
-
-    if (onSelectLocation) {
-      map.on('click', (e) => {
-        onSelectLocation(e.latlng.lat, e.latlng.lng);
+    if (!mapInstanceRef.current) {
+      const map = L.map(mapContainerRef.current, {
+        center,
+        zoom,
+        zoomControl: false,
+        dragging: interactive,
+        touchZoom: interactive,
+        scrollWheelZoom: interactive,
+        attributionControl: true,
       });
+
+      // Google Maps Clean Roadmap Tiles
+      L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+        maxZoom: 20,
+        attribution: '&copy; Google Maps',
+        subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
+      }).addTo(map);
+
+      if (onSelectLocation) {
+        map.on('click', (e) => {
+          onSelectLocation(e.latlng.lat, e.latlng.lng);
+        });
+      }
+
+      layersGroupRef.current = L.layerGroup().addTo(map);
+      mapInstanceRef.current = map;
+      setMapReady(true);
     }
 
-    layersGroupRef.current = L.layerGroup().addTo(map);
-    mapInstanceRef.current = map;
-
     return () => {
-      map.remove();
-      mapInstanceRef.current = null;
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+        setMapReady(false);
+      }
     };
   }, []);
 
-  // Update Markers & Polyline
+  // Update Markers & Real Road Driving Route
   useEffect(() => {
     const map = mapInstanceRef.current;
     const group = layersGroupRef.current;
     if (!map || !group) return;
 
     group.clearLayers();
-    if (polylineRef.current) {
-      polylineRef.current.remove();
-      polylineRef.current = null;
+    if (polylineGlowRef.current) {
+      polylineGlowRef.current.remove();
+      polylineGlowRef.current = null;
+    }
+    if (polylineMainRef.current) {
+      polylineMainRef.current.remove();
+      polylineMainRef.current = null;
     }
 
     const bounds = L.latLngBounds([]);
 
+    // 1. Draw Real Road Route Polylines (Glow + Main Road Line)
+    const effectiveRoute = routePoints.length >= 2 ? routePoints : [];
+    if (showRouteLine && effectiveRoute.length >= 2) {
+      effectiveRoute.forEach(([lat, lng]) => {
+        bounds.extend([lat, lng]);
+      });
+
+      // Outer glow for modern visual depth
+      polylineGlowRef.current = L.polyline(effectiveRoute, {
+        color: '#3b82f6',
+        weight: 8,
+        opacity: 0.35,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(group);
+
+      // Solid inner driving route line
+      polylineMainRef.current = L.polyline(effectiveRoute, {
+        color: '#2563eb',
+        weight: 5,
+        opacity: 0.95,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(group);
+    }
+
+    // 2. Add Markers
     markers.forEach((m) => {
       if (!m.lat || !m.lng) return;
       bounds.extend([m.lat, m.lng]);
 
       let iconHtml = '';
       let iconSize: [number, number] = [40, 40];
+      let anchor: [number, number] = [20, 20];
 
       if (m.type === 'driver') {
-        iconSize = [48, 48];
+        iconSize = [52, 52];
+        anchor = [26, 26];
+        const headingDeg = m.heading || 0;
         iconHtml = `
-          <div class="relative flex items-center justify-center">
+          <div class="relative flex items-center justify-center group cursor-pointer">
             ${
               m.isSharing
-                ? '<div class="absolute -inset-2 bg-emerald-500/25 rounded-full animate-ping"></div>'
+                ? '<div class="absolute -inset-3 bg-emerald-500/30 rounded-full animate-ping pointer-events-none"></div>'
                 : ''
             }
-            <div class="relative w-11 h-11 bg-slate-900 text-white rounded-full flex items-center justify-center shadow-lg border-2 border-emerald-400">
-              <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h8m-8 4h8m-9 4h10M5 19a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v12z" />
+            <div class="relative w-12 h-12 bg-slate-950 text-white rounded-full flex items-center justify-center shadow-xl border-3 border-emerald-400 ring-4 ring-emerald-500/20 transform transition-transform" style="transform: rotate(${headingDeg}deg)">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.85 7h10.29l1.04 3H5.81l1.04-3zM19 17H5v-4.66l.12-.34h13.77l.11.34V17z"/>
+                <circle cx="7.5" cy="14.5" r="1.5"/>
+                <circle cx="16.5" cy="14.5" r="1.5"/>
               </svg>
             </div>
             ${
               m.badge
-                ? `<span class="absolute -top-1 -right-1 bg-emerald-600 text-[10px] font-bold text-white px-1.5 py-0.5 rounded-full shadow">${m.badge}</span>`
+                ? `<span class="absolute -top-1 -right-1 bg-emerald-600 text-[10px] font-extrabold text-white px-2 py-0.5 rounded-full shadow-md border border-white/50">${m.badge}</span>`
                 : ''
             }
           </div>
         `;
       } else if (m.type === 'campus') {
-        iconSize = [44, 44];
+        iconSize = [46, 52];
+        anchor = [23, 50];
         iconHtml = `
-          <div class="relative flex items-center justify-center">
-            <div class="w-10 h-10 bg-indigo-600 text-white rounded-xl flex items-center justify-center shadow-md border-2 border-white">
-              <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <div class="relative flex flex-col items-center cursor-pointer group -translate-y-1">
+            <div class="w-11 h-11 bg-indigo-600 text-white rounded-2xl flex items-center justify-center shadow-xl border-3 border-white ring-4 ring-indigo-500/20 group-hover:scale-105 transition">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path d="M12 14l9-5-9-5-9 5 9 5z" />
                 <path d="M12 14l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z" />
               </svg>
             </div>
-          </div>
-        `;
-      } else if (m.type === 'stop') {
-        iconSize = [36, 36];
-        iconHtml = `
-          <div class="w-8 h-8 bg-blue-600 text-white rounded-full flex items-center justify-center font-bold text-xs shadow-md border-2 border-white">
-            ${m.badge || '•'}
+            <div class="w-2.5 h-2.5 bg-indigo-800 rotate-45 -mt-1 rounded-xs"></div>
           </div>
         `;
       } else {
-        // Student pickup
-        iconSize = [38, 38];
+        // Student Doorstep Pickup
+        iconSize = [46, 52];
+        anchor = [23, 50];
         iconHtml = `
-          <div class="w-9 h-9 bg-rose-500 text-white rounded-full flex items-center justify-center shadow-md border-2 border-white">
-            <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
+          <div class="relative flex flex-col items-center cursor-pointer group -translate-y-1">
+            <div class="absolute -inset-2 bg-rose-500/20 rounded-full animate-ping pointer-events-none"></div>
+            <div class="relative w-11 h-11 bg-rose-600 text-white rounded-2xl flex items-center justify-center shadow-xl border-3 border-white ring-4 ring-rose-500/20 group-hover:scale-105 transition">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+            </div>
+            <div class="w-2.5 h-2.5 bg-rose-800 rotate-45 -mt-1 rounded-xs"></div>
           </div>
         `;
       }
@@ -149,41 +241,149 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
         html: iconHtml,
         className: 'custom-leaflet-marker',
         iconSize,
-        iconAnchor: [iconSize[0] / 2, iconSize[1] / 2],
-        popupAnchor: [0, -iconSize[1] / 2],
+        iconAnchor: anchor,
+        popupAnchor: [0, -anchor[1]],
       });
 
       const marker = L.marker([m.lat, m.lng], { icon: customIcon }).addTo(group);
 
+      if (m.type === 'driver') {
+        driverMarkerRef.current = marker;
+      }
+
       const popupContent = `
-        <div class="p-1 font-sans">
-          <p class="font-bold text-sm text-slate-900">${m.title}</p>
-          ${m.subtitle ? `<p class="text-xs text-slate-600 mt-0.5">${m.subtitle}</p>` : ''}
-          ${m.badge ? `<span class="inline-block mt-1 bg-slate-100 text-slate-800 text-[10px] font-semibold px-2 py-0.5 rounded">${m.badge}</span>` : ''}
+        <div class="p-1.5 font-sans min-w-[160px]">
+          <p class="font-extrabold text-sm text-slate-900">${m.title}</p>
+          ${m.subtitle ? `<p class="text-xs text-slate-600 mt-0.5 leading-snug">${m.subtitle}</p>` : ''}
+          ${
+            m.badge
+              ? `<span class="inline-block mt-1.5 bg-slate-900 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs">${m.badge}</span>`
+              : ''
+          }
         </div>
       `;
       marker.bindPopup(popupContent);
     });
 
-    // Draw route polyline if requested and multiple markers exist
-    if (showRouteLine && markers.length >= 2) {
-      const latLngs = markers.map((m) => [m.lat, m.lng] as [number, number]);
-      polylineRef.current = L.polyline(latLngs, {
-        color: '#2563eb',
-        weight: 4,
-        opacity: 0.8,
-        dashArray: '8, 8',
-      }).addTo(group);
+    if (bounds.isValid() && (markers.length > 0 || effectiveRoute.length > 0)) {
+      map.fitBounds(bounds, { padding: [45, 45], maxZoom: 16 });
     }
+  }, [markers, routePoints, showRouteLine]);
 
-    if (bounds.isValid() && markers.length > 0) {
-      map.fitBounds(bounds, { padding: [50, 50], maxZoom: 15 });
+  // Center on Route
+  const handleFitRoute = () => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const bounds = L.latLngBounds([]);
+    if (routePoints.length >= 2) {
+      routePoints.forEach(([lat, lng]) => bounds.extend([lat, lng]));
+    } else {
+      markers.forEach((m) => {
+        if (m.lat && m.lng) bounds.extend([m.lat, m.lng]);
+      });
     }
-  }, [markers, showRouteLine]);
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [45, 45], maxZoom: 16 });
+    }
+  };
+
+  // Center on Driver
+  const driverMarker = markers.find((m) => m.type === 'driver');
+  const handleFocusDriver = () => {
+    const map = mapInstanceRef.current;
+    if (!map || !driverMarker) return;
+    map.flyTo([driverMarker.lat, driverMarker.lng], 16, { duration: 1.2 });
+  };
+
+  const handleZoomIn = () => mapInstanceRef.current?.zoomIn();
+  const handleZoomOut = () => mapInstanceRef.current?.zoomOut();
 
   return (
     <div className={className}>
-      <div ref={mapContainerRef} className="w-full h-full" />
+      {/* Interactive Map DOM */}
+      <div ref={mapContainerRef} className="w-full h-full min-h-[340px]" />
+
+      {/* Top Floating Route & Status HUD */}
+      {routeInfo && (
+        <div className="absolute top-3 left-3 right-3 sm:right-auto z-[400] flex flex-wrap items-center gap-2 pointer-events-none">
+          <div className="bg-slate-950/90 backdrop-blur-md text-white px-3.5 py-2 rounded-xl shadow-xl border border-white/15 flex items-center gap-3 text-xs pointer-events-auto">
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-pulse" />
+              <span className="font-extrabold text-blue-300">Live Shuttle Corridor</span>
+            </div>
+            <span className="text-slate-500">•</span>
+            <div>
+              <span className="text-slate-400">Distance:</span>{' '}
+              <strong className="text-white font-mono">{routeInfo.formattedDistance}</strong>
+            </div>
+            <span className="text-slate-500">•</span>
+            <div>
+              <span className="text-slate-400">Transit:</span>{' '}
+              <strong className="text-emerald-300 font-mono">~{routeInfo.formattedDuration}</strong>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Right Map Action Controls */}
+      <div className="absolute top-3 right-3 z-[400] flex flex-col gap-1.5">
+        <button
+          type="button"
+          onClick={handleZoomIn}
+          title="Zoom In"
+          className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
+        >
+          <ZoomIn className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleZoomOut}
+          title="Zoom Out"
+          className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
+        >
+          <ZoomOut className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleFitRoute}
+          title="Center on Route & Waypoints"
+          className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
+        >
+          <Compass className="w-4 h-4 text-blue-600" />
+        </button>
+        {driverMarker && (
+          <button
+            type="button"
+            onClick={handleFocusDriver}
+            title="Focus on Driver Van"
+            className="w-8 h-8 rounded-xl bg-emerald-600 text-white shadow-md flex items-center justify-center transition hover:bg-emerald-700 cursor-pointer"
+          >
+            <Car className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Bottom Floating Legend Bar */}
+      <div className="absolute bottom-2 left-2 right-2 sm:left-auto sm:right-2 z-[400] bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-slate-200 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700">
+        <span className="flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block ring-2 ring-rose-200" />
+          <span>Doorstep Pickup</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="w-3.5 h-1.5 rounded-full bg-blue-600 inline-block" />
+          <span>Road Route</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block ring-2 ring-indigo-200" />
+          <span>Campus Hub</span>
+        </span>
+        {driverMarker && (
+          <span className="flex items-center gap-1.5 text-emerald-700">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block ring-2 ring-emerald-200 animate-pulse" />
+            <span>Driver Van ({driverMarker.isSharing ? 'Live GPS' : 'Standby'})</span>
+          </span>
+        )}
+      </div>
     </div>
   );
 };

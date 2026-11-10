@@ -89,14 +89,18 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
           }),
         });
 
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.error || 'Sign-in failed. Please verify your credentials.');
+          throw new Error(data.error || 'Invalid email or password. Please try again.');
         }
 
         onAuthSuccess(data.token, data.user);
       } catch (err: any) {
-        setErrorMsg(err.message);
+        if (err.name === 'TypeError' || err.message?.includes('fetch') || err.message?.includes('Failed to fetch')) {
+          setErrorMsg('Unable to connect to server. Please check your network connection.');
+        } else {
+          setErrorMsg(err.message || 'Sign-in failed. Please verify your credentials.');
+        }
       } finally {
         setLoading(false);
       }
@@ -162,14 +166,18 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
           }),
         });
 
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.error || 'Sign-in failed. Please verify your credentials.');
+          throw new Error(data.error || 'Invalid driver email or password. Please try again.');
         }
 
         onAuthSuccess(data.token, data.user);
       } catch (err: any) {
-        setErrorMsg(err.message);
+        if (err.name === 'TypeError' || err.message?.includes('fetch') || err.message?.includes('Failed to fetch')) {
+          setErrorMsg('Unable to connect to server. Please check your network connection.');
+        } else {
+          setErrorMsg(err.message || 'Sign-in failed. Please verify your credentials.');
+        }
       } finally {
         setLoading(false);
       }

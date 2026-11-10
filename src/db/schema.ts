@@ -35,6 +35,10 @@ export const studentProfiles = pgTable('student_profiles', {
   pickupArea: text('pickup_area').notNull().default('University Town'),
   latitude: doublePrecision('latitude').notNull().default(33.6844),
   longitude: doublePrecision('longitude').notNull().default(73.0479),
+  isLocationConfirmed: boolean('is_location_confirmed').notNull().default(false),
+  defaultDestinationAddress: text('default_destination_address').notNull().default('Main University Campus Gate'),
+  defaultDestinationLat: doublePrecision('default_destination_lat').notNull().default(33.6844),
+  defaultDestinationLng: doublePrecision('default_destination_lng').notNull().default(73.0479),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
@@ -74,8 +78,9 @@ export const dailySchedules = pgTable('daily_schedules', {
     .references(() => studentProfiles.id, { onDelete: 'cascade' })
     .notNull(),
   scheduleDate: text('schedule_date').notNull(), // Format YYYY-MM-DD
-  pickupTiming: text('pickup_timing').notNull(), // '8:00 AM' | '11:00 AM' | '2:00 PM'
+  pickupTiming: text('pickup_timing').notNull(), // '8:00 AM' | '11:00 AM' | '2:00 PM' or calculated
   dropoffTiming: text('dropoff_timing').notNull(), // '11:00 AM' | '2:00 PM' | '3:00 PM' | '5:00 PM'
+  classStartTime: text('class_start_time').default('8:00 AM'),
   pickupAddress: text('pickup_address').notNull(),
   pickupArea: text('pickup_area').notNull(),
   pickupLat: doublePrecision('pickup_lat').notNull(),
@@ -83,6 +88,8 @@ export const dailySchedules = pgTable('daily_schedules', {
   destinationAddress: text('destination_address').notNull().default('Main University Campus Gate'),
   destinationLat: doublePrecision('destination_lat').notNull().default(33.6844),
   destinationLng: doublePrecision('destination_lng').notNull().default(73.0479),
+  isLocationConfirmed: boolean('is_location_confirmed').notNull().default(false),
+  isScheduled: boolean('is_scheduled').notNull().default(true),
   status: text('status').notNull().default('scheduled'), // 'scheduled' | 'pending' | 'accepted' | 'cancelled'
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),

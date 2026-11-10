@@ -1,3 +1,5 @@
+import { isLocationInPakistan } from '../utils/pakistanBoundary.ts';
+
 export interface LocationSuggestion {
   id: string;
   displayName: string;
@@ -8,6 +10,9 @@ export interface LocationSuggestion {
   type?: string;
 }
 
+/**
+ * Searches location suggestions strictly restricted to Pakistan.
+ */
 export async function searchLocations(query: string): Promise<LocationSuggestion[]> {
   if (!query || query.trim().length < 2) {
     return [];
@@ -15,9 +20,11 @@ export async function searchLocations(query: string): Promise<LocationSuggestion
 
   const cleanQuery = query.trim();
 
-  // Try Photon Geocoder (Fast OSM-based search built specifically for autocomplete suggestions)
+  // 1. Try Photon Geocoder restricted to Pakistan (country code: PK, bounding box filter)
   try {
-    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(cleanQuery)}&limit=6`;
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(
+      cleanQuery
+    )}&limit=8&countrycodes=pk&bbox=60.84,23.69,77.05,37.05`;
     const res = await fetch(url, {
       headers: {
         'User-Agent': 'Rove-UniversityTransport/2.0 (contact@rove.edu)',
@@ -27,18 +34,25 @@ export async function searchLocations(query: string): Promise<LocationSuggestion
     if (res.ok) {
       const data = await res.json();
       if (data.features && data.features.length > 0) {
-        return data.features.map((f: any, idx: number) => {
+        const results: LocationSuggestion[] = [];
+
+        data.features.forEach((f: any, idx: number) => {
           const props = f.properties || {};
           const [lon, lat] = f.geometry.coordinates;
 
+          // Strictly filter against Pakistan boundary polygon
+          if (!isLocationInPakistan(lat, lon)) {
+            return;
+          }
+
           const nameParts = [props.name, props.street, props.district || props.suburb].filter(Boolean);
-          const cityParts = [props.city, props.state, props.country].filter(Boolean);
+          const cityParts = [props.city, props.state, 'Pakistan'].filter(Boolean);
 
           const primaryName = nameParts.length > 0 ? nameParts.join(', ') : props.name || cleanQuery;
           const secondaryName = cityParts.join(', ');
           const displayName = [primaryName, secondaryName].filter(Boolean).join(' - ');
 
-          return {
+          results.push({
             id: `loc-${idx}-${lat.toFixed(4)}-${lon.toFixed(4)}`,
             displayName,
             primaryName,
@@ -46,19 +60,23 @@ export async function searchLocations(query: string): Promise<LocationSuggestion
             latitude: lat,
             longitude: lon,
             type: props.type || 'place',
-          };
+          });
         });
+
+        if (results.length > 0) {
+          return results;
+        }
       }
     }
   } catch (err) {
     console.warn('Photon autocomplete query failed, falling back to Nominatim:', err);
   }
 
-  // Fallback to OpenStreetMap Nominatim
+  // 2. Fallback to OpenStreetMap Nominatim restricted to Pakistan
   try {
     const nominatimUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
       cleanQuery
-    )}&limit=5&addressdetails=1`;
+    )}&limit=8&countrycodes=pk&addressdetails=1`;
     const res = await fetch(nominatimUrl, {
       headers: {
         'User-Agent': 'Rove-UniversityTransport/2.0 (contact@rove.edu)',
@@ -68,21 +86,33 @@ export async function searchLocations(query: string): Promise<LocationSuggestion
 
     if (res.ok) {
       const data = await res.json();
-      return data.map((item: any, idx: number) => {
+      const results: LocationSuggestion[] = [];
+
+      data.forEach((item: any, idx: number) => {
+        const lat = parseFloat(item.lat);
+        const lon = parseFloat(item.lon);
+
+        // Strictly filter against Pakistan boundary polygon
+        if (!isLocationInPakistan(lat, lon)) {
+          return;
+        }
+
         const parts = item.display_name.split(',');
         const primary = parts[0]?.trim() || item.name || cleanQuery;
         const secondary = parts.slice(1, 4).join(',').trim();
 
-        return {
+        results.push({
           id: `nom-${item.place_id || idx}`,
           displayName: item.display_name,
           primaryName: primary,
           secondaryName: secondary,
-          latitude: parseFloat(item.lat),
-          longitude: parseFloat(item.lon),
+          latitude: lat,
+          longitude: lon,
           type: item.type,
-        };
+        });
       });
+
+      return results;
     }
   } catch (err) {
     console.error('Nominatim query failed:', err);
@@ -91,7 +121,19 @@ export async function searchLocations(query: string): Promise<LocationSuggestion
   return [];
 }
 
-export async function reverseGeocode(lat: number, lng: number): Promise<{ address: string; area: string }> {
+/**
+ * Reverse geocode latitude and longitude to readable street address,
+ * strictly verifying that the coordinate is geographically within Pakistan.
+ */
+export async function reverseGeocode(
+  lat: number,
+  lng: number
+): Promise<{ address: string; area: string }> {
+  // Validate Pakistan boundary
+  if (!isLocationInPakistan(lat, lng)) {
+    throw new Error('Please select a location within Pakistan.');
+  }
+
   const gmpKey = process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY;
   if (gmpKey) {
     try {
@@ -142,9 +184,8 @@ export async function reverseGeocode(lat: number, lng: number): Promise<{ addres
         addr.residential ||
         addr.city_district ||
         addr.city ||
-        'Rawalpindi / Islamabad';
+        'Pakistan';
 
-      // Clean up verbose OSM address: extract street/house/suburb if available
       const parts = [
         addr.road || addr.street,
         addr.suburb || addr.neighbourhood || addr.residential,

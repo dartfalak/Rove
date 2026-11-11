@@ -59,31 +59,15 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
 
   const [mapReady, setMapReady] = useState(false);
 
-  // If no ride is active, render an informative empty state
-  if (!isActiveRide) {
-    return (
-      <div className={`${className} bg-slate-50 flex flex-col items-center justify-center p-8 text-center`}>
-        <div className="w-16 h-16 rounded-3xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mb-4 shadow-sm">
-          <Navigation className="w-8 h-8 text-blue-600" />
-        </div>
-        <h4 className="text-base font-bold text-slate-900 mb-1">Live Transportation Map Standby</h4>
-        <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">{emptyMessage}</p>
-        <div className="mt-4 flex items-center gap-3 text-[11px] text-slate-400 font-medium">
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-rose-500" /> Doorstep Pickup
-          </span>
-          <span>•</span>
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-blue-600" /> Driving Route
-          </span>
-          <span>•</span>
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" /> Live Van GPS
-          </span>
-        </div>
-      </div>
-    );
-  }
+  // Invalidate map size when isActiveRide toggles or map is ready
+  useEffect(() => {
+    if (mapInstanceRef.current && isActiveRide) {
+      const timer = setTimeout(() => {
+        mapInstanceRef.current?.invalidateSize();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isActiveRide]);
 
   // Initialize Map
   useEffect(() => {
@@ -300,11 +284,35 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
 
   return (
     <div className={className}>
-      {/* Interactive Map DOM */}
+      {/* Interactive Map DOM Container (Mounted Unconditionally for Leaflet) */}
       <div ref={mapContainerRef} className="w-full h-full min-h-[340px]" />
 
+      {/* Standby Empty State Overlay when no active ride */}
+      {!isActiveRide && (
+        <div className="absolute inset-0 z-[450] bg-slate-50 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-150">
+          <div className="w-16 h-16 rounded-3xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mb-4 shadow-sm">
+            <Navigation className="w-8 h-8 text-blue-600" />
+          </div>
+          <h4 className="text-base font-bold text-slate-900 mb-1">Live Transportation Map Standby</h4>
+          <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">{emptyMessage}</p>
+          <div className="mt-4 flex items-center gap-3 text-[11px] text-slate-400 font-medium">
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-rose-500" /> Doorstep Pickup
+            </span>
+            <span>•</span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-blue-600" /> Driving Route
+            </span>
+            <span>•</span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" /> Live Van GPS
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Top Floating Route & Status HUD */}
-      {routeInfo && (
+      {isActiveRide && routeInfo && (
         <div className="absolute top-3 left-3 right-3 sm:right-auto z-[400] flex flex-wrap items-center gap-2 pointer-events-none">
           <div className="bg-slate-950/90 backdrop-blur-md text-white px-3.5 py-2 rounded-xl shadow-xl border border-white/15 flex items-center gap-3 text-xs pointer-events-auto">
             <div className="flex items-center gap-1.5">
@@ -326,64 +334,68 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
       )}
 
       {/* Right Map Action Controls */}
-      <div className="absolute top-3 right-3 z-[400] flex flex-col gap-1.5">
-        <button
-          type="button"
-          onClick={handleZoomIn}
-          title="Zoom In"
-          className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
-        >
-          <ZoomIn className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={handleZoomOut}
-          title="Zoom Out"
-          className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
-        >
-          <ZoomOut className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={handleFitRoute}
-          title="Center on Route & Waypoints"
-          className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
-        >
-          <Compass className="w-4 h-4 text-blue-600" />
-        </button>
-        {driverMarker && (
+      {isActiveRide && (
+        <div className="absolute top-3 right-3 z-[400] flex flex-col gap-1.5">
           <button
             type="button"
-            onClick={handleFocusDriver}
-            title="Focus on Driver Van"
-            className="w-8 h-8 rounded-xl bg-emerald-600 text-white shadow-md flex items-center justify-center transition hover:bg-emerald-700 cursor-pointer"
+            onClick={handleZoomIn}
+            title="Zoom In"
+            className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
           >
-            <Car className="w-4 h-4" />
+            <ZoomIn className="w-4 h-4" />
           </button>
-        )}
-      </div>
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            title="Zoom Out"
+            className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
+          >
+            <ZoomOut className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleFitRoute}
+            title="Center on Route & Waypoints"
+            className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
+          >
+            <Compass className="w-4 h-4 text-blue-600" />
+          </button>
+          {driverMarker && (
+            <button
+              type="button"
+              onClick={handleFocusDriver}
+              title="Focus on Driver Van"
+              className="w-8 h-8 rounded-xl bg-emerald-600 text-white shadow-md flex items-center justify-center transition hover:bg-emerald-700 cursor-pointer"
+            >
+              <Car className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Bottom Floating Legend Bar */}
-      <div className="absolute bottom-2 left-2 right-2 sm:left-auto sm:right-2 z-[400] bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-slate-200 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700">
-        <span className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block ring-2 ring-rose-200" />
-          <span>Doorstep Pickup</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-3.5 h-1.5 rounded-full bg-blue-600 inline-block" />
-          <span>Road Route</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block ring-2 ring-indigo-200" />
-          <span>Campus Hub</span>
-        </span>
-        {driverMarker && (
-          <span className="flex items-center gap-1.5 text-emerald-700">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block ring-2 ring-emerald-200 animate-pulse" />
-            <span>Driver Van ({driverMarker.isSharing ? 'Live GPS' : 'Standby'})</span>
+      {isActiveRide && (
+        <div className="absolute bottom-2 left-2 right-2 sm:left-auto sm:right-2 z-[400] bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-slate-200 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700">
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block ring-2 ring-rose-200" />
+            <span>Doorstep Pickup</span>
           </span>
-        )}
-      </div>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3.5 h-1.5 rounded-full bg-blue-600 inline-block" />
+            <span>Road Route</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block ring-2 ring-indigo-200" />
+            <span>Campus Hub</span>
+          </span>
+          {driverMarker && (
+            <span className="flex items-center gap-1.5 text-emerald-700">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block ring-2 ring-emerald-200 animate-pulse" />
+              <span>Driver Van ({driverMarker.isSharing ? 'Live GPS' : 'Standby'})</span>
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 };

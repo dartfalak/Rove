@@ -17,6 +17,7 @@ import {
   Layers,
   BarChart3,
   CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { User, OverviewStats } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
@@ -30,7 +31,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
 
   const [activeTab, setActiveTab] = useState<
-    'operations' | 'live_fleet' | 'students' | 'drivers' | 'analytics'
+    'operations' | 'live_fleet' | 'students' | 'drivers' | 'driver_approvals' | 'analytics'
   >('operations');
 
   const [stats, setStats] = useState<OverviewStats | null>(null);
@@ -41,6 +42,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
   const [drivers, setDrivers] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
   const [fleetLive, setFleetLive] = useState<any>({ drivers: [], campus: { lat: 33.6844, lng: 73.0479 } });
+
+  // Driver Whitelist & Approvals State
+  const [driverWhitelist, setDriverWhitelist] = useState<any[]>([]);
+  const [registeredDriversList, setRegisteredDriversList] = useState<any[]>([]);
+  const [whitelistEmailInput, setWhitelistEmailInput] = useState<string>('');
+  const [whitelistNameInput, setWhitelistNameInput] = useState<string>('');
+  const [whitelistNotesInput, setWhitelistNotesInput] = useState<string>('');
+  const [approvalActionMsg, setApprovalActionMsg] = useState<string | null>(null);
+  const [approvalErrorMsg, setApprovalErrorMsg] = useState<string | null>(null);
+  const [isApprovingEmail, setIsApprovingEmail] = useState<boolean>(false);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [assigning, setAssigning] = useState<boolean>(false);
@@ -64,6 +75,96 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
   // Reassign Driver Modal
   const [reassignModalTrip, setReassignModalTrip] = useState<any | null>(null);
   const [selectedNewDriverId, setSelectedNewDriverId] = useState<number | null>(null);
+
+  const loadDriverApprovals = async () => {
+    try {
+      const res = await fetch('/api/admin/driver-approvals', {
+        headers: { 'x-uniride-user': 'admin-uniride-001' },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setDriverWhitelist(data.whitelist || []);
+        setRegisteredDriversList(data.registeredDrivers || []);
+      }
+    } catch (err) {
+      console.error('Failed to load driver approvals:', err);
+    }
+  };
+
+  const handleApproveDriverEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!whitelistEmailInput.trim()) return;
+    setIsApprovingEmail(true);
+    setApprovalActionMsg(null);
+    setApprovalErrorMsg(null);
+    try {
+      const res = await fetch('/api/admin/approve-driver-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': 'admin-uniride-001',
+        },
+        body: JSON.stringify({
+          email: whitelistEmailInput.trim(),
+          fullName: whitelistNameInput.trim(),
+          notes: whitelistNotesInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to approve email');
+      setApprovalActionMsg(data.message || 'Driver email pre-approved successfully!');
+      setWhitelistEmailInput('');
+      setWhitelistNameInput('');
+      setWhitelistNotesInput('');
+      await loadDriverApprovals();
+      setTimeout(() => setApprovalActionMsg(null), 4000);
+    } catch (err: any) {
+      setApprovalErrorMsg(err.message);
+    } finally {
+      setIsApprovingEmail(false);
+    }
+  };
+
+  const handleRevokeDriverEmail = async (email: string) => {
+    try {
+      const res = await fetch('/api/admin/revoke-driver-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': 'admin-uniride-001',
+        },
+        body: JSON.stringify({ email }),
+      });
+      if (res.ok) {
+        setApprovalActionMsg(`Revoked authorization for "${email}".`);
+        await loadDriverApprovals();
+        setTimeout(() => setApprovalActionMsg(null), 3000);
+      }
+    } catch (err) {
+      console.error('Error revoking driver email:', err);
+    }
+  };
+
+  const handleUpdateDriverStatus = async (driverId: number, status: string) => {
+    try {
+      const res = await fetch('/api/admin/update-driver-status', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': 'admin-uniride-001',
+        },
+        body: JSON.stringify({ driverId, status }),
+      });
+      if (res.ok) {
+        setApprovalActionMsg(`Driver account status set to "${status}".`);
+        await loadDriverApprovals();
+        await loadAllData(selectedDate);
+        setTimeout(() => setApprovalActionMsg(null), 3000);
+      }
+    } catch (err) {
+      console.error('Error updating driver status:', err);
+    }
+  };
 
   // Load Data
   const loadAllData = async (date: string) => {
@@ -120,8 +221,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
   useEffect(() => {
     loadAllData(selectedDate);
+    loadDriverApprovals();
     const interval = setInterval(() => {
       loadAllData(selectedDate);
+      loadDriverApprovals();
     }, 8000);
     return () => clearInterval(interval);
   }, [selectedDate]);
@@ -421,6 +524,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
         >
           <Car className="w-4 h-4" />
           Driver & Vehicle Fleet ({drivers.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab('driver_approvals')}
+          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 ${
+            activeTab === 'driver_approvals'
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Shield className="w-4 h-4" />
+          Driver Approvals & Whitelist ({driverWhitelist.length})
         </button>
 
         <button
@@ -821,6 +936,284 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: DRIVER REGISTRATION APPROVALS & WHITELIST */}
+      {activeTab === 'driver_approvals' && (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          {/* Restriction Policy Banner */}
+          <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-2xl p-6 border border-slate-800 shadow-md">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center justify-center shrink-0">
+                <Shield className="w-6 h-6" />
+              </div>
+              <div className="flex-1">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-xs font-bold uppercase mb-1">
+                  Driver Access Control Active
+                </div>
+                <h2 className="text-xl font-black">Driver Registration Restriction & Approval System</h2>
+                <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
+                  Only email addresses authorized by the Rove Transport Administrator are permitted to create driver accounts.
+                  Any unapproved driver sign-up attempt is immediately blocked with:
+                  <span className="block mt-1 font-mono text-[11px] text-amber-300 bg-black/40 px-2.5 py-1 rounded border border-amber-500/30">
+                    "Driver registration is restricted. Please contact the Rove administrator for approval."
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Action / Error Feedback */}
+          {approvalActionMsg && (
+            <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{approvalActionMsg}</span>
+            </div>
+          )}
+
+          {approvalErrorMsg && (
+            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{approvalErrorMsg}</span>
+            </div>
+          )}
+
+          {/* Form: Pre-Approve New Driver Email */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
+              <Plus className="w-4 h-4 text-blue-600" />
+              Authorize New Driver Email Address
+            </h3>
+            <p className="text-xs text-slate-500 mb-4">
+              Enter the driver's official email address. Once approved, the driver will be authorized to register their account and vehicle.
+            </p>
+
+            <form onSubmit={handleApproveDriverEmail} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Driver Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="e.g. driver.new@uniride.edu"
+                  value={whitelistEmailInput}
+                  onChange={(e) => setWhitelistEmailInput(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Full Name (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Tariq Mahmood"
+                  value={whitelistNameInput}
+                  onChange={(e) => setWhitelistNameInput(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                  Authorization Notes
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="e.g. License Verified / Employee ID"
+                    value={whitelistNotesInput}
+                    onChange={(e) => setWhitelistNotesInput(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isApprovingEmail}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-xs transition shrink-0 disabled:opacity-50"
+                  >
+                    {isApprovingEmail ? 'Approving...' : 'Authorize'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          {/* Section 1: Pre-Approved Email Whitelist */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-purple-600" />
+                  Pre-Approved Driver Whitelist
+                </h3>
+                <p className="text-xs text-slate-500">Emails authorized to create university driver accounts</p>
+              </div>
+              <span className="px-2.5 py-1 bg-purple-50 text-purple-700 text-xs font-bold rounded-lg border border-purple-200">
+                {driverWhitelist.length} Approved Emails
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase">
+                  <tr>
+                    <th className="p-3">Authorized Email</th>
+                    <th className="p-3">Driver Name</th>
+                    <th className="p-3">Whitelist Status</th>
+                    <th className="p-3">Admin Notes</th>
+                    <th className="p-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {driverWhitelist.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/60 transition">
+                      <td className="p-3 font-mono font-bold text-slate-900">{item.email}</td>
+                      <td className="p-3 text-slate-700">{item.fullName || '—'}</td>
+                      <td className="p-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
+                            item.status === 'approved'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : 'bg-rose-100 text-rose-800 border border-rose-200'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </td>
+                      <td className="p-3 text-slate-500">{item.notes || '—'}</td>
+                      <td className="p-3 text-right">
+                        {item.status === 'approved' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRevokeDriverEmail(item.email)}
+                            className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px] transition"
+                          >
+                            Revoke Approval
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setWhitelistEmailInput(item.email);
+                              await fetch('/api/admin/approve-driver-email', {
+                                method: 'POST',
+                                headers: {
+                                  'Content-Type': 'application/json',
+                                  'x-uniride-user': 'admin-uniride-001',
+                                },
+                                body: JSON.stringify({ email: item.email }),
+                              });
+                              await loadDriverApprovals();
+                            }}
+                            className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-[11px] transition"
+                          >
+                            Re-Approve
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {driverWhitelist.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-slate-400">
+                        No pre-approved driver emails yet. Use the form above to authorize driver email addresses.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Section 2: Registered Driver Accounts & Approvals */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                  <Car className="w-4 h-4 text-emerald-600" />
+                  Registered Driver Accounts & Authorization Status
+                </h3>
+                <p className="text-xs text-slate-500">Only approved drivers can access the Driver Terminal and view student requests</p>
+              </div>
+              <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200">
+                {registeredDriversList.length} Registered Drivers
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase">
+                  <tr>
+                    <th className="p-3">Driver</th>
+                    <th className="p-3">Contact</th>
+                    <th className="p-3">License & Van</th>
+                    <th className="p-3">Driver Account Status</th>
+                    <th className="p-3 text-right">Approval Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {registeredDriversList.map((d) => (
+                    <tr key={d.driverId} className="hover:bg-slate-50/60 transition">
+                      <td className="p-3">
+                        <div className="font-bold text-slate-900">{d.fullName}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{d.email}</div>
+                      </td>
+                      <td className="p-3 text-slate-700">{d.phone || '—'}</td>
+                      <td className="p-3">
+                        <div className="font-semibold text-slate-800">{d.vehicle?.model || 'University Van'}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {d.licenseNumber} • {d.vehicle?.registrationNumber || 'VAN-0000'}
+                        </div>
+                      </td>
+                      <td className="p-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
+                            d.status === 'approved' || d.status === 'active'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : d.status === 'rejected'
+                              ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                              : 'bg-amber-100 text-amber-800 border border-amber-200'
+                          }`}
+                        >
+                          {d.status || 'approved'}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right space-x-1.5">
+                        {d.status !== 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateDriverStatus(d.driverId, 'approved')}
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] transition shadow-2xs"
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {d.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateDriverStatus(d.driverId, 'rejected')}
+                            className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px] transition"
+                          >
+                            Reject
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {registeredDriversList.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-slate-400">
+                        No drivers registered yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

@@ -224,3 +224,14 @@ export const driverAssignmentsRelations = relations(driverAssignments, ({ one })
     references: [studentProfiles.id],
   }),
 }));
+
+// Approved driver emails authorized by transport administrator
+export const approvedDriverEmails = pgTable('approved_driver_emails', {
+  id: serial('id').primaryKey(),
+  email: text('email').notNull().unique(),
+  fullName: text('full_name'),
+  status: text('status').notNull().default('approved'), // 'approved' | 'revoked'
+  notes: text('notes').default('Pre-approved by Transport Administration'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+

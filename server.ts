@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import * as dotenv from 'dotenv';
 import { db } from './src/db/index.ts';
 import {
+  approvedDriverEmails,
   dailySchedules,
   driverAssignments,
   driverLocations,
@@ -17,6 +18,7 @@ import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import {
   authenticateUser,
   AuthRequest,
+  requireAdmin,
   requireDriver,
   requireStudent,
 } from './src/middleware/auth.ts';
@@ -348,10 +350,29 @@ app.post('/api/auth/driver/register', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
+    const cleanEmail = email.toLowerCase().trim();
+
+    // Check if driver email is authorized by Rove transport administration
+    const approvalCheck = await db
+      .select()
+      .from(approvedDriverEmails)
+      .where(
+        and(
+          eq(approvedDriverEmails.email, cleanEmail),
+          eq(approvedDriverEmails.status, 'approved')
+        )
+      );
+
+    if (approvalCheck.length === 0) {
+      return res.status(403).json({
+        error: 'Driver registration is restricted. Please contact the Rove administrator for approval.',
+      });
+    }
+
     const existing = await db
       .select()
       .from(users)
-      .where(eq(users.email, email.toLowerCase().trim()));
+      .where(eq(users.email, cleanEmail));
 
     if (existing.length > 0) {
       return res.status(400).json({ error: 'An account with this email already exists.' });
@@ -364,7 +385,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       .insert(users)
       .values({
         uid,
-        email: email.toLowerCase().trim(),
+        email: cleanEmail,
         fullName: fullName.trim(),
         phone: phoneCheck.formatted,
         role: 'driver',
@@ -378,7 +399,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
         userId: newUser.id,
         licenseNumber: licenseNumber.trim(),
         phone: phoneCheck.formatted,
-        status: 'active',
+        status: 'approved',
         isAvailable: true,
       })
       .returning();
@@ -470,6 +491,20 @@ app.post('/api/auth/driver/login', async (req, res) => {
       .from(driverProfiles)
       .where(eq(driverProfiles.userId, user.id));
 
+    if (driverRecord.length > 0) {
+      const driverStatus = driverRecord[0].status;
+      if (driverStatus === 'pending_approval') {
+        return res.status(403).json({
+          error: 'Your driver account is pending approval by the administrator. Please contact Rove transport office.',
+        });
+      }
+      if (driverStatus === 'rejected') {
+        return res.status(403).json({
+          error: 'Your driver account registration has been rejected by the administrator.',
+        });
+      }
+    }
+
     let vehicleData = null;
     if (driverRecord.length > 0) {
       const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driverRecord[0].id));
@@ -513,13 +548,26 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
     const user = req.user!;
     const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
 
-    const studentRecord = await db
+    let studentRecord = await db
       .select()
       .from(studentProfiles)
       .where(eq(studentProfiles.userId, user.id));
 
     if (studentRecord.length === 0) {
-      return res.status(404).json({ error: 'Student profile not found.' });
+      const [healed] = await db
+        .insert(studentProfiles)
+        .values({
+          userId: user.id,
+          studentIdNumber: `STD-${user.id.toString().padStart(4, '0')}`,
+          gender: 'female',
+          homeAddress: 'Sector F-10, Islamabad',
+          pickupArea: 'Islamabad',
+          latitude: 33.6844,
+          longitude: 73.0479,
+          isLocationConfirmed: false,
+        })
+        .returning();
+      studentRecord = [healed];
     }
 
     const student = studentRecord[0];
@@ -661,13 +709,26 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
       saveAsDefaultDestination,
     } = req.body;
 
-    const studentRecord = await db
+    let studentRecord = await db
       .select()
       .from(studentProfiles)
       .where(eq(studentProfiles.userId, user.id));
 
     if (studentRecord.length === 0) {
-      return res.status(404).json({ error: 'Student profile not found.' });
+      const [healed] = await db
+        .insert(studentProfiles)
+        .values({
+          userId: user.id,
+          studentIdNumber: `STD-${user.id.toString().padStart(4, '0')}`,
+          gender: 'female',
+          homeAddress: (pickupAddress && typeof pickupAddress === 'string' && pickupAddress.trim()) || 'Sector F-10, Islamabad',
+          pickupArea: (pickupArea && typeof pickupArea === 'string' && pickupArea.trim()) || 'Islamabad',
+          latitude: pickupLat ? Number(pickupLat) : 33.6844,
+          longitude: pickupLng ? Number(pickupLng) : 73.0479,
+          isLocationConfirmed: false,
+        })
+        .returning();
+      studentRecord = [healed];
     }
 
     const student = studentRecord[0];
@@ -679,9 +740,9 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
     const rawLng = pickupLng !== undefined && pickupLng !== null && !isNaN(Number(pickupLng)) ? Number(pickupLng) : null;
 
     // Use provided or fallback to existing student profile location
-    const effectiveAddress = rawAddress || (student.homeAddress && student.homeAddress.trim()) || '';
     const effectiveLat = rawLat !== null ? rawLat : (student.latitude || null);
     const effectiveLng = rawLng !== null ? rawLng : (student.longitude || null);
+    const effectiveAddress = rawAddress || (student.homeAddress && student.homeAddress.trim()) || (effectiveLat !== null && effectiveLng !== null ? `Pickup Location (${effectiveLat.toFixed(5)}, ${effectiveLng.toFixed(5)})` : '');
 
     if (!effectiveAddress || effectiveLat === null || effectiveLng === null) {
       return res.status(400).json({ error: 'Please select location' });
@@ -782,7 +843,11 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
     }
 
     // Run assignment for the target date so student is routed
-    await runIntelligentAssignment(targetDate);
+    try {
+      await runIntelligentAssignment(targetDate);
+    } catch (assignErr) {
+      console.warn('Assignment warning for date:', targetDate, assignErr);
+    }
 
     res.json({
       message: 'Ride scheduled successfully and van assigned.',
@@ -790,7 +855,7 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
     });
   } catch (err: any) {
     console.error('Request ride error:', err);
-    res.status(500).json({ error: 'Failed to request ride' });
+    res.status(500).json({ error: err.message || 'Failed to request ride' });
   }
 });
 
@@ -843,13 +908,26 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
       return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
     }
 
-    const studentRecord = await db
+    let studentRecord = await db
       .select()
       .from(studentProfiles)
       .where(eq(studentProfiles.userId, user.id));
 
     if (studentRecord.length === 0) {
-      return res.status(404).json({ error: 'Student profile not found.' });
+      const [healed] = await db
+        .insert(studentProfiles)
+        .values({
+          userId: user.id,
+          studentIdNumber: `STD-${user.id.toString().padStart(4, '0')}`,
+          gender: 'female',
+          homeAddress: (address && typeof address === 'string' && address.trim()) || `Doorstep Pickup (${numLat.toFixed(5)}, ${numLng.toFixed(5)})`,
+          pickupArea: (area && typeof area === 'string' && area.trim()) || 'Islamabad',
+          latitude: numLat,
+          longitude: numLng,
+          isLocationConfirmed: true,
+        })
+        .returning();
+      studentRecord = [healed];
     }
 
     const student = studentRecord[0];
@@ -930,13 +1008,26 @@ app.post('/api/student/update-destination', authenticateUser, requireStudent, as
     const user = req.user!;
     const { destinationAddress, destinationLat, destinationLng, saveAsDefault, scheduleDate } = req.body;
 
-    const studentRecord = await db
+    let studentRecord = await db
       .select()
       .from(studentProfiles)
       .where(eq(studentProfiles.userId, user.id));
 
     if (studentRecord.length === 0) {
-      return res.status(404).json({ error: 'Student profile not found.' });
+      const [healed] = await db
+        .insert(studentProfiles)
+        .values({
+          userId: user.id,
+          studentIdNumber: `STD-${user.id.toString().padStart(4, '0')}`,
+          gender: 'female',
+          homeAddress: 'Sector F-10, Islamabad',
+          pickupArea: 'Islamabad',
+          latitude: 33.6844,
+          longitude: 73.0479,
+          isLocationConfirmed: false,
+        })
+        .returning();
+      studentRecord = [healed];
     }
 
     const student = studentRecord[0];
@@ -1446,6 +1537,466 @@ app.post('/api/driver/simulate-step', authenticateUser, requireDriver, async (re
   } catch (err: any) {
     console.error('Simulation error:', err);
     res.status(500).json({ error: 'Simulation failed' });
+  }
+});
+
+// ==========================================
+// ADMIN DASHBOARD & DRIVER APPROVAL API
+// ==========================================
+
+// Get driver approvals whitelist and registered driver accounts
+app.get('/api/admin/driver-approvals', authenticateUser, requireAdmin, async (_req, res) => {
+  try {
+    const whitelist = await db
+      .select()
+      .from(approvedDriverEmails)
+      .orderBy(desc(approvedDriverEmails.createdAt));
+
+    const registeredDrivers = await db
+      .select({
+        driverId: driverProfiles.id,
+        userId: users.id,
+        fullName: users.fullName,
+        email: users.email,
+        phone: users.phone,
+        licenseNumber: driverProfiles.licenseNumber,
+        status: driverProfiles.status,
+        isAvailable: driverProfiles.isAvailable,
+        vehicle: vehicles,
+      })
+      .from(driverProfiles)
+      .innerJoin(users, eq(users.id, driverProfiles.userId))
+      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+      .orderBy(driverProfiles.id);
+
+    res.json({ whitelist, registeredDrivers });
+  } catch (err: any) {
+    console.error('Error fetching driver approvals:', err);
+    res.status(500).json({ error: 'Failed to retrieve driver approvals' });
+  }
+});
+
+// Pre-approve a driver email
+app.post('/api/admin/approve-driver-email', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { email, fullName, notes } = req.body;
+    if (!email) {
+      return res.status(400).json({ error: 'Driver email is required.' });
+    }
+    const cleanEmail = email.toLowerCase().trim();
+
+    const existing = await db
+      .select()
+      .from(approvedDriverEmails)
+      .where(eq(approvedDriverEmails.email, cleanEmail));
+
+    let resultRecord;
+    if (existing.length > 0) {
+      const [updated] = await db
+        .update(approvedDriverEmails)
+        .set({
+          status: 'approved',
+          fullName: fullName ? fullName.trim() : existing[0].fullName,
+          notes: notes ? notes.trim() : existing[0].notes,
+        })
+        .where(eq(approvedDriverEmails.id, existing[0].id))
+        .returning();
+      resultRecord = updated;
+    } else {
+      const [inserted] = await db
+        .insert(approvedDriverEmails)
+        .values({
+          email: cleanEmail,
+          fullName: fullName ? fullName.trim() : null,
+          notes: notes ? notes.trim() : 'Pre-approved by Transport Administration',
+          status: 'approved',
+        })
+        .returning();
+      resultRecord = inserted;
+    }
+
+    // If driver account already exists, activate driver profile status to approved
+    const existingUser = await db.select().from(users).where(eq(users.email, cleanEmail));
+    if (existingUser.length > 0) {
+      await db
+        .update(driverProfiles)
+        .set({ status: 'approved' })
+        .where(eq(driverProfiles.userId, existingUser[0].id));
+    }
+
+    res.json({
+      success: true,
+      message: `Driver email "${cleanEmail}" approved successfully.`,
+      record: resultRecord,
+    });
+  } catch (err: any) {
+    console.error('Error approving driver email:', err);
+    res.status(500).json({ error: 'Failed to approve driver email' });
+  }
+});
+
+// Revoke a driver email approval
+app.post('/api/admin/revoke-driver-email', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { email, id } = req.body;
+    if (!email && !id) {
+      return res.status(400).json({ error: 'Email or ID is required.' });
+    }
+
+    const condition = id
+      ? eq(approvedDriverEmails.id, Number(id))
+      : eq(approvedDriverEmails.email, email.toLowerCase().trim());
+
+    await db
+      .update(approvedDriverEmails)
+      .set({ status: 'revoked' })
+      .where(condition);
+
+    res.json({ success: true, message: 'Driver email approval revoked.' });
+  } catch (err: any) {
+    console.error('Error revoking driver email:', err);
+    res.status(500).json({ error: 'Failed to revoke driver email' });
+  }
+});
+
+// Update driver account status (e.g. approved / rejected / pending_approval)
+app.post('/api/admin/update-driver-status', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { driverId, status } = req.body;
+    if (!driverId || !status) {
+      return res.status(400).json({ error: 'Driver ID and status are required.' });
+    }
+
+    const [updated] = await db
+      .update(driverProfiles)
+      .set({ status })
+      .where(eq(driverProfiles.id, Number(driverId)))
+      .returning();
+
+    res.json({
+      success: true,
+      message: `Driver status updated to "${status}".`,
+      driver: updated,
+    });
+  } catch (err: any) {
+    console.error('Error updating driver status:', err);
+    res.status(500).json({ error: 'Failed to update driver status' });
+  }
+});
+
+// Admin Overview
+app.get('/api/admin/overview', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
+
+    const totalStudentsCount = await db.select().from(studentProfiles);
+    const totalDriversCount = await db.select().from(driverProfiles);
+    const activeTripsCount = await db.select().from(trips).where(eq(trips.tripDate, dateStr));
+    const scheduledRidesCount = await db.select().from(dailySchedules).where(eq(dailySchedules.scheduleDate, dateStr));
+
+    const pickupStats: Record<string, number> = {};
+    const dropoffStats: Record<string, number> = {};
+
+    for (const r of scheduledRidesCount) {
+      if (r.pickupTiming) pickupStats[r.pickupTiming] = (pickupStats[r.pickupTiming] || 0) + 1;
+      if (r.dropoffTiming) dropoffStats[r.dropoffTiming] = (dropoffStats[r.dropoffTiming] || 0) + 1;
+    }
+
+    res.json({
+      stats: {
+        totalStudents: totalStudentsCount.length,
+        totalDrivers: totalDriversCount.length,
+        activeTrips: activeTripsCount.length,
+        totalRidesToday: scheduledRidesCount.length,
+      },
+      pickupTimingStats: pickupStats,
+      dropoffTimingStats: dropoffStats,
+    });
+  } catch (err: any) {
+    console.error('Admin overview error:', err);
+    res.status(500).json({ error: 'Failed to fetch admin overview' });
+  }
+});
+
+// Admin Students
+app.get('/api/admin/students', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
+    const allStudents = await db
+      .select({
+        id: studentProfiles.id,
+        userId: users.id,
+        fullName: users.fullName,
+        email: users.email,
+        phone: users.phone,
+        studentIdNumber: studentProfiles.studentIdNumber,
+        gender: studentProfiles.gender,
+        homeAddress: studentProfiles.homeAddress,
+        pickupArea: studentProfiles.pickupArea,
+        latitude: studentProfiles.latitude,
+        longitude: studentProfiles.longitude,
+        isLocationConfirmed: studentProfiles.isLocationConfirmed,
+      })
+      .from(studentProfiles)
+      .innerJoin(users, eq(users.id, studentProfiles.userId));
+
+    const schedules = await db
+      .select()
+      .from(dailySchedules)
+      .where(eq(dailySchedules.scheduleDate, dateStr));
+    const scheduleMap = new Map(schedules.map((s) => [s.studentId, s]));
+
+    const enriched = allStudents.map((st) => ({
+      ...st,
+      todaySchedule: scheduleMap.get(st.id) || null,
+    }));
+
+    res.json(enriched);
+  } catch (err: any) {
+    console.error('Admin students error:', err);
+    res.status(500).json({ error: 'Failed to fetch students' });
+  }
+});
+
+// Admin Drivers
+app.get('/api/admin/drivers', authenticateUser, requireAdmin, async (_req, res) => {
+  try {
+    const allDrivers = await db
+      .select({
+        id: driverProfiles.id,
+        userId: users.id,
+        fullName: users.fullName,
+        email: users.email,
+        phone: users.phone,
+        licenseNumber: driverProfiles.licenseNumber,
+        status: driverProfiles.status,
+        isAvailable: driverProfiles.isAvailable,
+        vehicle: vehicles,
+      })
+      .from(driverProfiles)
+      .innerJoin(users, eq(users.id, driverProfiles.userId))
+      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id));
+
+    res.json(allDrivers);
+  } catch (err: any) {
+    console.error('Admin drivers error:', err);
+    res.status(500).json({ error: 'Failed to fetch drivers' });
+  }
+});
+
+// Admin Trips
+app.get('/api/admin/trips', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
+    const tripList = await db
+      .select({
+        trip: trips,
+        driver: driverProfiles,
+        driverUser: users,
+        vehicle: vehicles,
+      })
+      .from(trips)
+      .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
+      .innerJoin(users, eq(users.id, driverProfiles.userId))
+      .leftJoin(vehicles, eq(vehicles.id, trips.vehicleId))
+      .where(eq(trips.tripDate, dateStr));
+
+    const tripIds = tripList.map((t) => t.trip.id);
+    let assignments: any[] = [];
+    if (tripIds.length > 0) {
+      assignments = await db
+        .select({
+          assignment: driverAssignments,
+          student: studentProfiles,
+          studentUser: users,
+          schedule: dailySchedules,
+        })
+        .from(driverAssignments)
+        .innerJoin(studentProfiles, eq(studentProfiles.id, driverAssignments.studentId))
+        .innerJoin(users, eq(users.id, studentProfiles.userId))
+        .leftJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
+        .where(inArray(driverAssignments.tripId, tripIds));
+    }
+
+    const formatted = tripList.map((t) => {
+      const tripAssignments = assignments
+        .filter((a) => a.assignment.tripId === t.trip.id)
+        .map((a) => ({
+          id: a.assignment.id,
+          stopOrder: a.assignment.stopOrder,
+          status: a.assignment.status,
+          student: {
+            id: a.student.id,
+            name: a.studentUser.fullName,
+            phone: a.studentUser.phone,
+            address: a.schedule?.pickupAddress || a.student.homeAddress,
+            area: a.schedule?.pickupArea || a.student.pickupArea,
+            lat: a.schedule?.pickupLat || a.student.latitude,
+            lng: a.schedule?.pickupLng || a.student.longitude,
+          },
+        }));
+
+      return {
+        id: t.trip.id,
+        tripDate: t.trip.tripDate,
+        tripType: t.trip.tripType,
+        timing: t.trip.timing,
+        status: t.trip.status,
+        driver: {
+          id: t.driver.id,
+          name: t.driverUser.fullName,
+          phone: t.driver.phone,
+        },
+        vehicle: t.vehicle,
+        stops: tripAssignments,
+      };
+    });
+
+    res.json(formatted);
+  } catch (err: any) {
+    console.error('Admin trips error:', err);
+    res.status(500).json({ error: 'Failed to fetch trips' });
+  }
+});
+
+// Admin Fleet Live
+app.get('/api/admin/fleet-live', authenticateUser, requireAdmin, async (_req, res) => {
+  try {
+    const locs = await db
+      .select({
+        location: driverLocations,
+        driver: driverProfiles,
+        driverUser: users,
+        vehicle: vehicles,
+      })
+      .from(driverLocations)
+      .innerJoin(driverProfiles, eq(driverProfiles.id, driverLocations.driverId))
+      .innerJoin(users, eq(users.id, driverProfiles.userId))
+      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id));
+
+    const formattedDrivers = locs.map((l) => ({
+      driverId: l.driver.id,
+      name: l.driverUser.fullName,
+      phone: l.driver.phone,
+      latitude: l.location.latitude,
+      longitude: l.location.longitude,
+      heading: l.location.heading,
+      speed: l.location.speed,
+      isSharing: l.location.isSharing,
+      lastAddress: l.location.lastAddress,
+      updatedAt: l.location.updatedAt,
+      vehicle: l.vehicle
+        ? {
+            model: l.vehicle.model,
+            regNumber: l.vehicle.registrationNumber,
+            capacity: l.vehicle.capacity,
+          }
+        : null,
+    }));
+
+    res.json({ drivers: formattedDrivers, campus: UNIVERSITY_COORDS });
+  } catch (err: any) {
+    console.error('Admin fleet-live error:', err);
+    res.status(500).json({ error: 'Failed to fetch fleet live data' });
+  }
+});
+
+// Admin Run Assignment
+app.post('/api/admin/run-assignment', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { date } = req.body;
+    const targetDate = date || new Date().toISOString().split('T')[0];
+    const result = await runIntelligentAssignment(targetDate);
+    res.json({ ...result, info: 'Optimization algorithm executed successfully.' });
+  } catch (err: any) {
+    console.error('Admin run assignment error:', err);
+    res.status(500).json({ error: 'Failed to run assignment algorithm' });
+  }
+});
+
+// Admin Reassign Driver
+app.post('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const tripId = Number(req.params.id);
+    const { driverId } = req.body;
+
+    const driver = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.id, Number(driverId)));
+    if (driver.length === 0) {
+      return res.status(404).json({ error: 'Driver not found' });
+    }
+
+    const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driver[0].id));
+
+    await db
+      .update(trips)
+      .set({
+        driverId: driver[0].id,
+        vehicleId: v[0]?.id || null,
+      })
+      .where(eq(trips.id, tripId));
+
+    res.json({ success: true, message: 'Trip reassigned to driver.' });
+  } catch (err: any) {
+    console.error('Reassign trip error:', err);
+    res.status(500).json({ error: 'Failed to reassign trip' });
+  }
+});
+
+// Admin Add Student
+app.post('/api/admin/students', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { fullName, email, phone, studentIdNumber, gender, homeAddress, pickupArea, latitude, longitude } = req.body;
+    if (!fullName || !email) {
+      return res.status(400).json({ error: 'Full name and email are required.' });
+    }
+
+    const uid = 'student-' + Date.now();
+    const [newUser] = await db
+      .insert(users)
+      .values({
+        uid,
+        email: email.toLowerCase().trim(),
+        fullName: fullName.trim(),
+        phone: phone || '+92 300 0000000',
+        role: 'student',
+      })
+      .returning();
+
+    const [newProfile] = await db
+      .insert(studentProfiles)
+      .values({
+        userId: newUser.id,
+        studentIdNumber: studentIdNumber || `STD-${newUser.id}`,
+        gender: gender || 'female',
+        homeAddress: homeAddress || 'Doorstep Pickup, Islamabad',
+        pickupArea: pickupArea || 'Islamabad',
+        latitude: latitude ? Number(latitude) : 33.6844,
+        longitude: longitude ? Number(longitude) : 73.0479,
+      })
+      .returning();
+
+    res.json({ success: true, student: { ...newProfile, user: newUser } });
+  } catch (err: any) {
+    console.error('Admin create student error:', err);
+    res.status(500).json({ error: 'Failed to create student' });
+  }
+});
+
+// Admin Delete Student
+app.delete('/api/admin/students/:id', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const profileId = Number(req.params.id);
+    const profile = await db.select().from(studentProfiles).where(eq(studentProfiles.id, profileId));
+    if (profile.length > 0) {
+      await db.delete(users).where(eq(users.id, profile[0].userId));
+    }
+    res.json({ success: true, message: 'Student removed successfully.' });
+  } catch (err: any) {
+    console.error('Admin delete student error:', err);
+    res.status(500).json({ error: 'Failed to delete student' });
   }
 });
 

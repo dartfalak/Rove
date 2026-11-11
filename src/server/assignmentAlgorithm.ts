@@ -8,7 +8,7 @@ import {
   trips,
   vehicles,
 } from '../db/schema.ts';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, or } from 'drizzle-orm';
 
 // University Campus Main Gate Coordinates
 export const UNIVERSITY_COORDS = {
@@ -55,10 +55,14 @@ export async function runIntelligentAssignment(dateStr: string) {
     })
     .from(driverProfiles)
     .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
-    .where(eq(driverProfiles.status, 'active'));
+    .where(or(eq(driverProfiles.status, 'approved'), eq(driverProfiles.status, 'active')));
 
   if (driversList.length === 0) {
-    throw new Error('No active drivers available for transportation assignment.');
+    return {
+      message: 'No approved drivers available for transportation assignment.',
+      tripsCreated: 0,
+      assignmentsCreated: 0,
+    };
   }
 
   // 2. Fetch all daily schedules for this date

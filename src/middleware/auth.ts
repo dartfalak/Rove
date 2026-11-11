@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
-import { users } from '../db/schema.ts';
+import { driverProfiles, users } from '../db/schema.ts';
 import { eq } from 'drizzle-orm';
 import { verifyToken } from '../server/authHelper.ts';
 
@@ -84,10 +84,33 @@ export const requireStudent = (req: AuthRequest, res: Response, next: NextFuncti
   next();
 };
 
-export const requireDriver = (req: AuthRequest, res: Response, next: NextFunction) => {
+export const requireDriver = async (req: AuthRequest, res: Response, next: NextFunction) => {
   if (!req.user || req.user.role !== 'driver') {
     return res.status(403).json({ error: 'Access denied: Driver access only' });
   }
+
+  try {
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, req.user.id));
+
+    if (driverRecord.length > 0) {
+      if (driverRecord[0].status === 'pending_approval') {
+        return res.status(403).json({
+          error: 'Your driver account is pending approval by the administrator. Please contact Rove transport office.',
+        });
+      }
+      if (driverRecord[0].status === 'rejected') {
+        return res.status(403).json({
+          error: 'Your driver account registration has been rejected by the administrator.',
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('Error verifying driver approval status:', err);
+  }
+
   next();
 };
 

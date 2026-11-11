@@ -403,12 +403,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   // 1-Click Ride Booking with strict location validation
   const handleSaveSchedule = async () => {
+    if (saving) return;
     setBookingError(null);
 
     // Validate location existence: either in state or saved in profile
-    const effectiveAddress = pickupAddress?.trim() || studentProfile?.homeAddress?.trim();
     const effectiveLat = pickupLat || studentProfile?.latitude;
     const effectiveLng = pickupLng || studentProfile?.longitude;
+    const effectiveAddress = pickupAddress?.trim() || studentProfile?.homeAddress?.trim() || (effectiveLat && effectiveLng ? `Pickup Location (${effectiveLat.toFixed(5)}, ${effectiveLng.toFixed(5)})` : '');
 
     if (!effectiveAddress || !effectiveLat || !effectiveLng) {
       setBookingError('Please select location');

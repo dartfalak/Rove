@@ -49,13 +49,10 @@ export const POPULAR_CAMPUS_DESTINATIONS: CampusDestination[] = [
   },
 ];
 
-// Standard Pakistani University Class Start Times
+// Standard University Class Start Times (Restricted to 8:00 AM, 10:00 AM, and 2:00 PM only)
 export const CLASS_START_TIMES = [
   { time: '8:00 AM', label: '8:00 AM Class', isMorningRush: true },
-  { time: '9:00 AM', label: '9:00 AM Class', isMorningRush: true },
   { time: '10:00 AM', label: '10:00 AM Class', isMorningRush: false },
-  { time: '11:30 AM', label: '11:30 AM Class', isMorningRush: false },
-  { time: '1:00 PM', label: '1:00 PM Class', isMorningRush: false },
   { time: '2:00 PM', label: '2:00 PM Class', isMorningRush: false },
 ];
 

@@ -222,11 +222,13 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-950 to-indigo-950 text-slate-100 flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8">
       {/* BRAND HEADER */}
-      <div className="text-center max-w-xl mx-auto mb-8">
-        <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-          Ro<span className="text-blue-500">ve</span>
-        </h1>
-        <p className="text-slate-400 text-sm sm:text-base font-medium mt-2 tracking-wide">
+      <div className="text-center max-w-xl mx-auto mb-6 sm:mb-8 flex flex-col items-center">
+        <img
+          src="/rove-logo.webp"
+          alt="Rove"
+          className="h-20 sm:h-24 w-auto object-contain rounded-2xl shadow-lg"
+        />
+        <p className="text-slate-400 text-sm sm:text-base font-medium mt-2.5 tracking-wide">
           Your campus. Your ride
         </p>
       </div>

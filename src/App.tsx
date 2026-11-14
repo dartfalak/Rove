@@ -87,7 +87,12 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
         <div className="text-center space-y-4">
-          <div className="w-14 h-14 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
+          <img
+            src="/rove-logo.webp"
+            alt="Rove"
+            className="h-16 w-auto object-contain mx-auto rounded-xl"
+          />
+          <div className="w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
           <p className="text-white font-bold text-base">Loading Rove Terminal...</p>
         </div>
       </div>
@@ -105,13 +110,14 @@ export default function App() {
       <header className="bg-slate-950 text-white sticky top-0 z-40 border-b border-slate-800 shadow-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           {/* Logo & Brand */}
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
-              <Car className="w-6 h-6 text-white" />
-            </div>
-            <div>
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/rove-logo.webp"
+              alt="Rove"
+              className="h-10 sm:h-11 w-auto object-contain rounded-lg shrink-0"
+            />
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-black text-xl tracking-tight text-white">Rove</span>
                 <span
                   className={`px-2 py-0.5 text-[10px] font-extrabold uppercase rounded-full border ${
                     currentUser.role === 'student'
@@ -128,7 +134,7 @@ export default function App() {
                     : 'Admin Control'}
                 </span>
               </div>
-              <p className="text-[10px] text-slate-400 -mt-0.5 font-medium hidden sm:block">
+              <p className="text-[10px] text-slate-400 mt-0.5 font-medium hidden sm:block">
                 Your campus. Your ride
               </p>
             </div>

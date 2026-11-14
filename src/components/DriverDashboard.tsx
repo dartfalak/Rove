@@ -643,9 +643,13 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       {/* Top Banner: Driver & Dedicated Vehicle Card */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white rounded-2xl p-6 sm:p-8 shadow-xl border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div>
-          <div className="flex items-center gap-3 mb-3">
+          <div className="flex items-center gap-3 flex-wrap mb-3">
+            <img
+              src="/rove-logo.webp"
+              alt="Rove"
+              className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0"
+            />
             <span className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/20 text-emerald-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-emerald-500/30">
-              <Car className="w-4 h-4 text-emerald-400" />
               Driver Transportation Terminal
             </span>
           </div>

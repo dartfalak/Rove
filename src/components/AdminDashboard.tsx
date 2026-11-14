@@ -372,9 +372,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
       {/* Top Banner: Dispatch Office & Key Metrics */}
       <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white rounded-2xl p-6 sm:p-8 shadow-xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 rounded-full text-xs font-semibold uppercase tracking-wider mb-3 border border-indigo-500/30">
-            <Shield className="w-4 h-4 text-indigo-400" />
-            Central Transportation Operations Control
+          <div className="flex items-center gap-3 flex-wrap mb-3">
+            <img
+              src="/rove-logo.webp"
+              alt="Rove"
+              className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0"
+            />
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-indigo-500/30">
+              <Shield className="w-4 h-4 text-indigo-400" />
+              Central Transportation Operations Control
+            </div>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
             Rove Administration & Fleet Control

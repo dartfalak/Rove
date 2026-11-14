@@ -67,9 +67,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     studentIdNumber: '',
     gender: 'female',
     homeAddress: '',
-    pickupArea: 'Sector F-10',
-    latitude: 33.693,
-    longitude: 73.008,
+    pickupArea: '',
+    latitude: 0,
+    longitude: 0,
   });
 
   // Reassign Driver Modal
@@ -202,7 +202,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
       });
       if (tripsRes.ok) {
         const tripsData = await tripsRes.json();
-        setTrips(tripsData.trips || []);
+        setTrips(Array.isArray(tripsData) ? tripsData : tripsData.trips || []);
       }
 
       // 5. Live Fleet Map Data
@@ -300,9 +300,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           studentIdNumber: '',
           gender: 'female',
           homeAddress: '',
-          pickupArea: 'Sector F-10',
-          latitude: 33.693,
-          longitude: 73.008,
+          pickupArea: '',
+          latitude: 0,
+          longitude: 0,
         });
         await loadAllData(selectedDate);
       }
@@ -327,21 +327,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     }
   };
 
-  // Reset database seed
-  const handleResetSeed = async () => {
-    if (!confirm('Reset database with fresh realistic university pick & drop data?')) return;
-    try {
-      const res = await fetch('/api/system/reset-seed', {
-        method: 'POST',
-      });
-      if (res.ok) {
-        alert('Database reset and re-seeded successfully!');
-        loadAllData(selectedDate);
-      }
-    } catch (err) {
-      console.error('Reset error:', err);
-    }
-  };
+
 
   // Fleet Map Markers
   const fleetMarkers: MapMarker[] = [
@@ -1012,7 +998,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Tariq Mahmood"
+                  placeholder="Enter driver full name"
                   value={whitelistNameInput}
                   onChange={(e) => setWhitelistNameInput(e.target.value)}
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
@@ -1280,21 +1266,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
             </div>
           </div>
 
-          {/* System Control / Re-seed Card */}
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div>
-              <h4 className="font-bold text-slate-900 text-sm">Demo Data & Simulation Reset</h4>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Quickly restore all 12 student schedules, 4 drivers, dedicated vans, and route assignments to defaults.
-              </p>
-            </div>
-            <button
-              onClick={handleResetSeed}
-              className="px-4 py-2 border border-slate-300 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition shrink-0"
-            >
-              Reset / Re-Seed Database
-            </button>
-          </div>
         </div>
       )}
 

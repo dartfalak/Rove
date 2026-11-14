@@ -45,8 +45,8 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
     gender: 'female',
     homeAddress: '',
     pickupArea: '',
-    latitude: 33.693,
-    longitude: 73.008,
+    latitude: 0,
+    longitude: 0,
   };
 
   const initialDriverForm = {

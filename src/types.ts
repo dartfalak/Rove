@@ -72,8 +72,17 @@ export interface LiveTrackingInfo {
   isSharing: boolean;
   lastAddress?: string;
   updatedAt?: string;
-  etaMinutes?: number;
-  distanceKm?: number;
+  etaMinutes?: number | null;
+  distanceKm?: number | null;
+  etaUnavailableReason?: string | null;
+}
+
+export interface SharedRouteInfo {
+  distanceKm: number;
+  durationMinutes: number;
+  formattedDistance: string;
+  formattedDuration: string;
+  summary?: string;
 }
 
 export interface AssignedTrip {
@@ -82,6 +91,15 @@ export interface AssignedTrip {
   timing: string;
   status: 'scheduled' | 'on_the_way' | 'completed' | 'cancelled';
   stopOrder: number;
+  assignmentStatus?: string;
+  stopsAheadCount?: number;
+  totalStops?: number;
+  pickupStatusCode?: string;
+  pickupStatusLabel?: string;
+  sharedRoutePoints?: [number, number][];
+  routeInfo?: SharedRouteInfo | null;
+  routeAvailable?: boolean;
+  routeUnavailableReason?: string | null;
   driver: {
     id: number;
     name: string;
@@ -99,8 +117,12 @@ export interface AssignedTrip {
 
 export interface TripStop {
   assignmentId: number;
+  scheduleId?: number;
   stopOrder: number;
   status: string;
+  etaMinutes?: number | null;
+  distanceKm?: number | null;
+  etaUnavailableReason?: string | null;
   student: {
     id: number;
     name: string;
@@ -109,10 +131,15 @@ export interface TripStop {
     gender?: string;
     address: string;
     area: string;
+    destination?: string;
+    destinationLat?: number;
+    destinationLng?: number;
     latitude?: number;
     longitude?: number;
     lat?: number;
     lng?: number;
+    isLocationConfirmed?: boolean;
+    classStartTime?: string;
   };
 }
 
@@ -122,6 +149,11 @@ export interface DriverTrip {
   tripType: 'pickup' | 'dropoff';
   timing: string;
   status: 'scheduled' | 'on_the_way' | 'completed' | 'cancelled';
+  nextStopAssignmentId?: number | null;
+  sharedRoutePoints?: [number, number][];
+  routeInfo?: SharedRouteInfo | null;
+  routeAvailable?: boolean;
+  routeUnavailableReason?: string | null;
   stops: TripStop[];
 }
 

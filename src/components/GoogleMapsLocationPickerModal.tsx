@@ -23,6 +23,8 @@ interface GoogleMapsLocationPickerModalProps {
   initialLng: number;
   initialAddress?: string;
   initialArea?: string;
+  mode?: 'pickup' | 'destination';
+  defaultSaveAsDefault?: boolean;
   onConfirmLocation: (location: {
     address: string;
     area: string;
@@ -39,11 +41,14 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
   initialLng,
   initialAddress = '',
   initialArea = '',
+  mode = 'pickup',
+  defaultSaveAsDefault = true,
   onConfirmLocation,
 }) => {
+  const isDestMode = mode === 'destination';
   // Ensure valid fallback coordinates if initial are 0 or NaN
-  const defaultLat = !isNaN(initialLat) && initialLat !== 0 ? initialLat : 33.4847;
-  const defaultLng = !isNaN(initialLng) && initialLng !== 0 ? initialLng : 73.1146;
+  const defaultLat = !isNaN(initialLat) && initialLat !== 0 ? initialLat : 33.6844;
+  const defaultLng = !isNaN(initialLng) && initialLng !== 0 ? initialLng : 73.0479;
 
   const [coords, setCoords] = useState<{ lat: number; lng: number }>({
     lat: defaultLat,
@@ -58,7 +63,7 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [isManualPin, setIsManualPin] = useState<boolean>(false);
 
-  const [saveAsDefault, setSaveAsDefault] = useState<boolean>(true);
+  const [saveAsDefault, setSaveAsDefault] = useState<boolean>(defaultSaveAsDefault);
   const [mapType, setMapType] = useState<'streets' | 'satellite' | 'hybrid'>('hybrid');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [suggestions, setSuggestions] = useState<any[]>([]);
@@ -91,27 +96,30 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
     setIsLocating(false);
   };
 
-  // Sync coords when opened and acquire high-accuracy location
+  // Sync coords when opened and optionally acquire high-accuracy location
   useEffect(() => {
     if (isOpen) {
-      const rawLat = !isNaN(initialLat) && initialLat !== 0 ? initialLat : 33.4847;
-      const rawLng = !isNaN(initialLng) && initialLng !== 0 ? initialLng : 73.1146;
-      const startLat = isLocationInPakistan(rawLat, rawLng) ? rawLat : 33.6844;
-      const startLng = isLocationInPakistan(rawLat, rawLng) ? rawLng : 73.0479;
+      const hasInitialCoords = !isNaN(initialLat) && !isNaN(initialLng) && initialLat !== 0 && initialLng !== 0;
+      const startLat = hasInitialCoords && isLocationInPakistan(initialLat, initialLng) ? initialLat : 33.6844;
+      const startLng = hasInitialCoords && isLocationInPakistan(initialLat, initialLng) ? initialLng : 73.0479;
       setCoords({ lat: startLat, lng: startLng });
       setAddress(initialAddress);
       setArea(initialArea);
+      setSaveAsDefault(defaultSaveAsDefault);
       setErrorMsg(null);
       setSaveSuccess(null);
       setGpsAccuracy(null);
       setIsManualPin(false);
 
-      if (!initialAddress) {
+      if (hasInitialCoords && !initialAddress) {
         performReverseGeocode(startLat, startLng);
       }
 
-      // Automatically request precise location from device
-      acquireHighAccuracyGPS();
+      if (!isDestMode) {
+        acquireHighAccuracyGPS();
+      } else {
+        setGpsStatus('Search your university or click/drag the pin directly onto your campus gate.');
+      }
     } else {
       stopGpsWatcher();
     }
@@ -506,10 +514,12 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
             </div>
             <div className="min-w-0">
               <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2 truncate">
-                Set Exact Pickup Location
+                {isDestMode ? 'Select University / Destination on Map' : 'Set Exact Pickup Location'}
               </h3>
               <p className="text-xs text-slate-300 truncate">
-                High-precision GPS active. Drag the red pin directly to your exact front door or gate entrance.
+                {isDestMode
+                  ? 'Search your university name or place the pin directly on your campus drop-off gate.'
+                  : 'High-precision GPS active. Drag the red pin directly to your exact front door or gate entrance.'}
               </p>
             </div>
           </div>
@@ -726,7 +736,6 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
                 <span className="hidden sm:inline">Google Maps</span>
               </a>
 
-              {/* Confirmation Button */}
               <button
                 type="button"
                 onClick={handleConfirm}
@@ -741,7 +750,7 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
                 ) : (
                   <>
                     <Check className="w-4 h-4" />
-                    <span>Confirm Pickup Location</span>
+                    <span>{isDestMode ? 'Confirm Destination' : 'Confirm Pickup Location'}</span>
                   </>
                 )}
               </button>
@@ -757,10 +766,16 @@ export const GoogleMapsLocationPickerModal: React.FC<GoogleMapsLocationPickerMod
                 onChange={(e) => setSaveAsDefault(e.target.checked)}
                 className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300"
               />
-              <span>Save as my default pickup location for future bookings</span>
+              <span>
+                {isDestMode
+                  ? 'Save as my regular university destination for future bookings'
+                  : 'Save as my default pickup location for future bookings'}
+              </span>
             </label>
             <span className="text-[11px] text-slate-400">
-              Never overwritten by approximate GPS
+              {isDestMode
+                ? 'Uncheck to change destination for this booking only'
+                : 'Never overwritten by approximate GPS'}
             </span>
           </div>
 

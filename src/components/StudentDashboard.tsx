@@ -19,6 +19,7 @@ import {
   Check,
   Search,
   X,
+  RotateCcw,
 } from 'lucide-react';
 import { User, StudentProfile, AssignedTrip } from '../types.ts';
 import { TransportationMap, MapMarker, RouteInfo } from './TransportationMap.tsx';
@@ -27,9 +28,9 @@ import { GoogleMapsLocationPickerModal } from './GoogleMapsLocationPickerModal.t
 import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from '../utils/pakistanBoundary.ts';
 import {
   CLASS_START_TIMES,
-  POPULAR_CAMPUS_DESTINATIONS,
   calculateSmartPickupSchedule,
 } from '../utils/rideScheduleHelper.ts';
+import { useRealtimeSync } from '../utils/realtimeClient.ts';
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -60,33 +61,31 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   // Route points & metrics for Live Transportation Route Map
   const [routePoints, setRoutePoints] = useState<[number, number][]>([]);
   const [routeInfo, setRouteInfo] = useState<RouteInfo | null>(null);
+  const [routeUnavailableReason, setRouteUnavailableReason] = useState<string | null>(null);
   const [isLoadingRoute, setIsLoadingRoute] = useState<boolean>(false);
   const hasManuallySelectedLocationRef = useRef<boolean>(false);
 
   // Pickup Location & Precision
   const [pickupAddress, setPickupAddress] = useState<string>('');
-  const [pickupArea, setPickupArea] = useState<string>('Islamabad');
-  const [pickupLat, setPickupLat] = useState<number>(33.693);
-  const [pickupLng, setPickupLng] = useState<number>(73.008);
+  const [pickupArea, setPickupArea] = useState<string>('');
+  const [pickupLat, setPickupLat] = useState<number>(0);
+  const [pickupLng, setPickupLng] = useState<number>(0);
   const [isLocationConfirmed, setIsLocationConfirmed] = useState<boolean>(false);
   const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [isLocatingQuick, setIsLocatingQuick] = useState<boolean>(false);
 
-  // Destination Location
-  const [destinationAddress, setDestinationAddress] = useState<string>('Main University Campus Gate');
-  const [destinationLat, setDestinationLat] = useState<number>(33.6844);
-  const [destinationLng, setDestinationLng] = useState<number>(73.0479);
+  // Destination Location (pre-filled from saved regular university or schedule)
+  const [destinationAddress, setDestinationAddress] = useState<string>('');
+  const [destinationLat, setDestinationLat] = useState<number>(0);
+  const [destinationLng, setDestinationLng] = useState<number>(0);
   const [isDestinationModalOpen, setIsDestinationModalOpen] = useState<boolean>(false);
-  const [destinationSaveAsDefault, setDestinationSaveAsDefault] = useState<boolean>(true);
+  const [isDestMapPickerOpen, setIsDestMapPickerOpen] = useState<boolean>(false);
+  const [destinationSaveAsDefault, setDestinationSaveAsDefault] = useState<boolean>(false);
 
   const [assignedPickupTrip, setAssignedPickupTrip] = useState<AssignedTrip | null>(null);
   const [assignedDropoffTrip, setAssignedDropoffTrip] = useState<AssignedTrip | null>(null);
+  const [pickupStatusLabel, setPickupStatusLabel] = useState<string | null>(null);
   const [recentRides, setRecentRides] = useState<any[]>([]);
-
-  const [campusCoords, setCampusCoords] = useState<{ lat: number; lng: number }>({
-    lat: 33.6844,
-    lng: 73.0479,
-  });
 
   const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
 
@@ -133,7 +132,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         setIsLocatingQuick(false);
         setSaveSuccess(`Fresh GPS reading locked (±${accuracy}m). Click "Choose on Map" to drag pin to your exact doorstep.`);
         setTimeout(() => setSaveSuccess(null), 5000);
-        fetchDrivingRoute(lat, lng, destinationLat, destinationLng);
+        if (destinationLat !== 0 && destinationLng !== 0) {
+          fetchDrivingRoute(lat, lng, destinationLat, destinationLng);
+        }
       },
       (err) => {
         console.warn('GPS location error:', err);
@@ -152,9 +153,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     );
   };
 
-  // Fetch real road driving route between pickup and campus destination
+  // Fetch real road driving route between pickup and drop-off destination
   const fetchDrivingRoute = async (pLat: number, pLng: number, dLat: number, dLng: number) => {
     if (!isLocationInPakistan(pLat, pLng) || !isLocationInPakistan(dLat, dLng)) {
+      setRoutePoints([]);
+      setRouteInfo(null);
       return;
     }
     setIsLoadingRoute(true);
@@ -162,21 +165,27 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       const res = await fetch(
         `/api/routes/directions?originLat=${pLat}&originLng=${pLng}&destLat=${dLat}&destLng=${dLng}`
       );
-      if (res.ok) {
-        const data = await res.json();
-        if (data.points && data.points.length > 0) {
-          setRoutePoints(data.points);
-          setRouteInfo({
-            distanceKm: data.distanceKm,
-            durationMinutes: data.durationMinutes,
-            formattedDistance: data.formattedDistance,
-            formattedDuration: data.formattedDuration,
-            summary: data.summary,
-          });
-        }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.points && data.points.length >= 2) {
+        setRoutePoints(data.points);
+        setRouteInfo({
+          distanceKm: data.distanceKm,
+          durationMinutes: data.durationMinutes,
+          formattedDistance: data.formattedDistance,
+          formattedDuration: data.formattedDuration,
+          summary: data.summary,
+        });
+        setRouteUnavailableReason(null);
+      } else {
+        setRoutePoints([]);
+        setRouteInfo(null);
+        setRouteUnavailableReason(data.error || 'Road routing data is currently unavailable.');
       }
     } catch (err) {
       console.warn('Failed to load driving route directions:', err);
+      setRoutePoints([]);
+      setRouteInfo(null);
+      setRouteUnavailableReason('Road routing data is currently unavailable.');
     } finally {
       setIsLoadingRoute(false);
     }
@@ -239,27 +248,35 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       setSaveSuccess('Exact doorstep pickup location confirmed and saved to your profile!');
       setTimeout(() => setSaveSuccess(null), 4000);
-      fetchDrivingRoute(loc.latitude, loc.longitude, destinationLat, destinationLng);
+      if (destinationLat !== 0 && destinationLng !== 0) {
+        fetchDrivingRoute(loc.latitude, loc.longitude, destinationLat, destinationLng);
+      }
     } catch (err: any) {
       console.error('Error confirming pickup location:', err);
       throw err;
     }
   };
 
-  // Select destination (campus gate or building)
+  // Select destination (university campus or one-time drop-off)
   const handleSelectDestination = async (dest: {
     address: string;
     lat: number;
     lng: number;
     saveAsDefault?: boolean;
   }) => {
+    if (!isLocationInPakistan(dest.lat, dest.lng)) {
+      setBookingError(PAKISTAN_LOCATION_ERROR_MSG);
+      throw new Error(PAKISTAN_LOCATION_ERROR_MSG);
+    }
+
     setDestinationAddress(dest.address);
     setDestinationLat(dest.lat);
     setDestinationLng(dest.lng);
     setIsDestinationModalOpen(false);
+    setBookingError(null);
 
     try {
-      await fetch('/api/student/update-destination', {
+      const res = await fetch('/api/student/update-destination', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -269,10 +286,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           destinationAddress: dest.address,
           destinationLat: dest.lat,
           destinationLng: dest.lng,
-          saveAsDefault: dest.saveAsDefault ?? true,
+          saveAsDefault: Boolean(dest.saveAsDefault),
           scheduleDate: selectedDate,
         }),
       });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to save destination');
+      }
 
       if (dest.saveAsDefault && studentProfile) {
         setStudentProfile({
@@ -283,10 +305,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         });
       }
 
-      setSaveSuccess(`Destination updated to "${dest.address}".`);
-      setTimeout(() => setSaveSuccess(null), 3000);
-    } catch (err) {
+      setSaveSuccess(
+        dest.saveAsDefault
+          ? `Regular university destination updated to "${dest.address}".`
+          : `Drop-off for ${selectedDate} set to "${dest.address}" (your regular university remains unchanged).`
+      );
+      setTimeout(() => setSaveSuccess(null), 4000);
+      await fetchSchedule(selectedDate);
+    } catch (err: any) {
       console.warn('Failed to update destination:', err);
+      setBookingError(err.message || 'Failed to update destination');
     }
   };
 
@@ -322,6 +350,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           setRecentRides(data.allRides);
         }
 
+        setPickupStatusLabel(data.pickupStatusLabel || null);
+
         if (data.schedule) {
           setSelectedClassStartTime(data.schedule.classStartTime || '8:00 AM');
           setSelectedPickupTiming(data.schedule.pickupTiming);
@@ -330,23 +360,31 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           // Respect manually selected coordinates in current session, else load from schedule/student
           if (!hasManuallySelectedLocationRef.current || !pickupAddress) {
             const chosenAddress = data.schedule.pickupAddress || data.student?.homeAddress || '';
-            const chosenArea = data.schedule.pickupArea || data.student?.pickupArea || 'Islamabad';
-            const chosenLat = data.schedule.pickupLat || data.student?.latitude || 33.693;
-            const chosenLng = data.schedule.pickupLng || data.student?.longitude || 73.008;
+            const chosenArea = data.schedule.pickupArea || data.student?.pickupArea || '';
+            const chosenLat = data.schedule.pickupLat || data.student?.latitude || 0;
+            const chosenLng = data.schedule.pickupLng || data.student?.longitude || 0;
 
-            if (chosenAddress) setPickupAddress(chosenAddress);
-            if (chosenArea) setPickupArea(chosenArea);
-            if (isLocationInPakistan(chosenLat, chosenLng)) {
+            setPickupAddress(chosenAddress);
+            setPickupArea(chosenArea);
+            if (chosenLat !== 0 && chosenLng !== 0 && isLocationInPakistan(chosenLat, chosenLng)) {
               setPickupLat(chosenLat);
               setPickupLng(chosenLng);
             }
             setIsLocationConfirmed(Boolean(data.schedule.isLocationConfirmed || data.student?.isLocationConfirmed));
           }
 
-          if (data.schedule.destinationAddress) {
+          if (data.schedule.destinationAddress && data.schedule.destinationLat && data.schedule.destinationLng) {
             setDestinationAddress(data.schedule.destinationAddress);
-            setDestinationLat(data.schedule.destinationLat || 33.6844);
-            setDestinationLng(data.schedule.destinationLng || 73.0479);
+            setDestinationLat(data.schedule.destinationLat);
+            setDestinationLng(data.schedule.destinationLng);
+          } else if (
+            data.student?.defaultDestinationAddress &&
+            data.student?.defaultDestinationLat &&
+            data.student?.defaultDestinationLng
+          ) {
+            setDestinationAddress(data.student.defaultDestinationAddress);
+            setDestinationLat(data.student.defaultDestinationLat);
+            setDestinationLng(data.student.defaultDestinationLng);
           }
         } else if (data.student) {
           if (!hasManuallySelectedLocationRef.current || !pickupAddress) {
@@ -356,24 +394,55 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             if (data.student.pickupArea) {
               setPickupArea(data.student.pickupArea);
             }
-            if (isLocationInPakistan(data.student.latitude, data.student.longitude)) {
+            if (
+              data.student.latitude &&
+              data.student.longitude &&
+              data.student.latitude !== 0 &&
+              data.student.longitude !== 0 &&
+              isLocationInPakistan(data.student.latitude, data.student.longitude)
+            ) {
               setPickupLat(data.student.latitude);
               setPickupLng(data.student.longitude);
             }
             setIsLocationConfirmed(Boolean(data.student.isLocationConfirmed));
           }
 
-          if (data.student.defaultDestinationAddress) {
+          // When no booking exists for this date, pre-fill from saved regular university destination (or clear)
+          if (
+            data.student.defaultDestinationAddress &&
+            data.student.defaultDestinationLat &&
+            data.student.defaultDestinationLng &&
+            data.student.defaultDestinationLat !== 0 &&
+            data.student.defaultDestinationLng !== 0
+          ) {
             setDestinationAddress(data.student.defaultDestinationAddress);
-            setDestinationLat(data.student.defaultDestinationLat || 33.6844);
-            setDestinationLng(data.student.defaultDestinationLng || 73.0479);
+            setDestinationLat(data.student.defaultDestinationLat);
+            setDestinationLng(data.student.defaultDestinationLng);
+          } else {
+            setDestinationAddress('');
+            setDestinationLat(0);
+            setDestinationLng(0);
           }
         }
 
-        setAssignedPickupTrip(data.assignedPickupTrip);
-        setAssignedDropoffTrip(data.assignedDropoffTrip);
-        if (data.universityCampus) {
-          setCampusCoords(data.universityCampus);
+        const pickupTrip: AssignedTrip | null = data.assignedPickupTrip || null;
+        const dropoffTrip: AssignedTrip | null = data.assignedDropoffTrip || null;
+        setAssignedPickupTrip(pickupTrip);
+        setAssignedDropoffTrip(dropoffTrip);
+
+        const nextActiveTrip = pickupTrip || dropoffTrip;
+        if (nextActiveTrip) {
+          if (nextActiveTrip.sharedRoutePoints && nextActiveTrip.sharedRoutePoints.length >= 2) {
+            setRoutePoints(nextActiveTrip.sharedRoutePoints);
+            setRouteInfo(nextActiveTrip.routeInfo || null);
+            setRouteUnavailableReason(nextActiveTrip.routeUnavailableReason || null);
+          } else {
+            setRoutePoints([]);
+            setRouteInfo(null);
+            setRouteUnavailableReason(
+              nextActiveTrip.routeUnavailableReason || 'Road routing data is currently unavailable.'
+            );
+          }
         }
       }
     } catch (err) {
@@ -383,33 +452,81 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   };
 
+  // Real-time WebSocket synchronization + 25s fallback poll
+  useRealtimeSync(currentUser.uid, () => {
+    fetchSchedule(selectedDate);
+  });
+
   useEffect(() => {
     fetchSchedule(selectedDate);
-    // Poll driver live tracking updates every 5 seconds
     const interval = setInterval(() => {
       fetchSchedule(selectedDate);
-    }, 5000);
+    }, 25000);
     return () => clearInterval(interval);
   }, [selectedDate, currentUser.uid]);
 
-  // Dynamic Journey Schedule Calculation
-  const scheduleCalc = calculateSmartPickupSchedule(
-    pickupLat,
-    pickupLng,
-    destinationLat,
-    destinationLng,
-    selectedClassStartTime
+  const hasValidPickup =
+    pickupLat !== 0 &&
+    pickupLng !== 0 &&
+    isLocationInPakistan(pickupLat, pickupLng);
+  const hasValidDestination =
+    Boolean(destinationAddress.trim()) &&
+    destinationLat !== 0 &&
+    destinationLng !== 0 &&
+    isLocationInPakistan(destinationLat, destinationLng);
+
+  const savedRegDestAddress = studentProfile?.defaultDestinationAddress?.trim() || '';
+  const savedRegDestLat = studentProfile?.defaultDestinationLat || 0;
+  const savedRegDestLng = studentProfile?.defaultDestinationLng || 0;
+  const hasSavedRegularDest = Boolean(
+    savedRegDestAddress &&
+    savedRegDestLat !== 0 &&
+    savedRegDestLng !== 0 &&
+    isLocationInPakistan(savedRegDestLat, savedRegDestLng)
   );
+  const isUsingRegularDest =
+    hasSavedRegularDest &&
+    destinationAddress.trim() === savedRegDestAddress &&
+    Math.abs(destinationLat - savedRegDestLat) < 0.0005 &&
+    Math.abs(destinationLng - savedRegDestLng) < 0.0005;
+
+  // Fetch student's personal point-to-point road route automatically when no shared trip route is assigned yet
+  useEffect(() => {
+    const activeTripNow = assignedPickupTrip || assignedDropoffTrip;
+    if (activeTripNow) return;
+    if (hasValidPickup && hasValidDestination) {
+      fetchDrivingRoute(pickupLat, pickupLng, destinationLat, destinationLng);
+    } else {
+      setRoutePoints([]);
+      setRouteInfo(null);
+      setRouteUnavailableReason(null);
+    }
+  }, [assignedPickupTrip, assignedDropoffTrip, hasValidPickup, hasValidDestination, pickupLat, pickupLng, destinationLat, destinationLng]);
+
+  // Dynamic Journey Schedule Calculation (only computed when both pickup and destination are selected)
+  const scheduleCalc =
+    hasValidPickup && hasValidDestination
+      ? calculateSmartPickupSchedule(
+          pickupLat,
+          pickupLng,
+          destinationLat,
+          destinationLng,
+          selectedClassStartTime
+        )
+      : null;
 
   // 1-Click Ride Booking with strict location validation
   const handleSaveSchedule = async () => {
     if (saving) return;
     setBookingError(null);
 
-    // Validate location existence: either in state or saved in profile
-    const effectiveLat = pickupLat || studentProfile?.latitude;
-    const effectiveLng = pickupLng || studentProfile?.longitude;
-    const effectiveAddress = pickupAddress?.trim() || studentProfile?.homeAddress?.trim() || (effectiveLat && effectiveLng ? `Pickup Location (${effectiveLat.toFixed(5)}, ${effectiveLng.toFixed(5)})` : '');
+    // Validate pickup location existence: either in state or saved in profile
+    const effectiveLat = pickupLat || (studentProfile?.latitude && studentProfile.latitude !== 0 ? studentProfile.latitude : 0);
+    const effectiveLng = pickupLng || (studentProfile?.longitude && studentProfile.longitude !== 0 ? studentProfile.longitude : 0);
+    const effectiveAddress =
+      pickupAddress?.trim() ||
+      studentProfile?.homeAddress?.trim() ||
+      (effectiveLat && effectiveLng ? `Pickup Location (${effectiveLat.toFixed(5)}, ${effectiveLng.toFixed(5)})` : '');
 
     if (!effectiveAddress || !effectiveLat || !effectiveLng) {
       setBookingError('Please select location');
@@ -420,6 +537,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setBookingError(PAKISTAN_LOCATION_ERROR_MSG);
       return;
     }
+
+    if (!destinationAddress.trim() || !destinationLat || !destinationLng) {
+      setBookingError('Please select destination location');
+      return;
+    }
+
+    if (!isLocationInPakistan(destinationLat, destinationLng)) {
+      setBookingError(PAKISTAN_LOCATION_ERROR_MSG);
+      return;
+    }
+
+    const activeScheduleCalc = calculateSmartPickupSchedule(
+      effectiveLat,
+      effectiveLng,
+      destinationLat,
+      destinationLng,
+      selectedClassStartTime
+    );
 
     setSaving(true);
     setSaveSuccess(null);
@@ -434,7 +569,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         body: JSON.stringify({
           scheduleDate: selectedDate,
           classStartTime: selectedClassStartTime,
-          pickupTiming: scheduleCalc.suggestedPickupTime,
+          pickupTiming: activeScheduleCalc.suggestedPickupTime,
           dropoffTiming: selectedDropoffTiming,
           pickupAddress: effectiveAddress,
           pickupArea,
@@ -445,7 +580,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           destinationLng,
           isLocationConfirmed: isLocationConfirmed || Boolean(studentProfile?.isLocationConfirmed),
           saveAsDefaultPickup: true,
-          saveAsDefaultDestination: true,
+          saveAsDefaultDestination: !hasSavedRegularDest,
         }),
       });
 
@@ -454,7 +589,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         throw new Error(data.error || 'Failed to book ride');
       }
 
-      setSaveSuccess(`Ride booked successfully for your ${selectedClassStartTime} class! Suggested pickup: ${scheduleCalc.suggestedPickupTime} (Arrival target: ${scheduleCalc.targetArrivalTime}).`);
+      setSaveSuccess(`Ride booked successfully for your ${selectedClassStartTime} class! Suggested pickup: ${activeScheduleCalc.suggestedPickupTime} (Arrival target: ${activeScheduleCalc.targetArrivalTime}).`);
       await fetchSchedule(selectedDate);
       fetchDrivingRoute(effectiveLat, effectiveLng, destinationLat, destinationLng);
       setTimeout(() => setSaveSuccess(null), 5000);
@@ -513,39 +648,51 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   // Determine active trip for live tracking
   const activeTrip = assignedPickupTrip || assignedDropoffTrip;
-  const isDriverSharing = Boolean(activeTrip?.liveTracking?.isSharing);
+  const isDriverSharing = Boolean(
+    activeTrip?.liveTracking?.isSharing &&
+    activeTrip.liveTracking.latitude !== 0 &&
+    activeTrip.liveTracking.longitude !== 0
+  );
 
-  // Map markers for live tracking
-  const mapMarkers: MapMarker[] = [
-    {
+  // Map markers for live tracking (Strictly Student's own Pickup + Drop-off + Genuine Live Assigned Driver Van)
+  const mapMarkers: MapMarker[] = [];
+
+  if (pickupLat !== 0 && pickupLng !== 0) {
+    mapMarkers.push({
       id: 'student-pickup',
       lat: pickupLat,
       lng: pickupLng,
       type: 'student',
-      title: `Pickup: ${currentUser.fullName}`,
+      title: 'Your Pickup Location',
       subtitle: pickupAddress || pickupArea,
-      badge: selectedPickupTiming,
-    },
-    {
+      badge: scheduleCalc?.suggestedPickupTime || selectedPickupTiming,
+    });
+  }
+
+  if (destinationLat !== 0 && destinationLng !== 0 && destinationAddress) {
+    mapMarkers.push({
       id: 'destination',
       lat: destinationLat,
       lng: destinationLng,
       type: 'campus',
-      title: 'Destination',
+      title: 'Your University / Drop-off',
       subtitle: destinationAddress,
-      badge: 'Drop-off Hub',
-    },
-  ];
+      badge: 'Drop-off',
+    });
+  }
 
-  if (activeTrip?.liveTracking && isDriverSharing) {
+  if (isDriverSharing && activeTrip?.liveTracking) {
     mapMarkers.push({
       id: 'driver-car',
       lat: activeTrip.liveTracking.latitude,
       lng: activeTrip.liveTracking.longitude,
       type: 'driver',
       title: `Driver: ${activeTrip.driver.name}`,
-      subtitle: 'University Transport Van',
-      badge: `${activeTrip.liveTracking.etaMinutes || 12} min ETA`,
+      subtitle: activeTrip.vehicle?.model || 'University Transport Van',
+      badge:
+        activeTrip.liveTracking.etaMinutes != null
+          ? `~${activeTrip.liveTracking.etaMinutes} min ETA`
+          : 'Live GPS',
       isSharing: true,
       heading: activeTrip.liveTracking.heading,
     });
@@ -567,20 +714,28 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <span>
               Student ID:{' '}
               <strong className="text-white font-mono">
-                {studentProfile?.studentIdNumber || 'Registered'}
+                {studentProfile?.studentIdNumber || 'Not provided'}
               </strong>
             </span>
-            <span>•</span>
-            <span>
-              Gender:{' '}
-              <strong className="text-white capitalize">
-                {studentProfile?.gender || 'Female'}
-              </strong>
-            </span>
-            <span>•</span>
-            <span>
-              Area: <strong className="text-white">{pickupArea}</strong>
-            </span>
+            {studentProfile?.gender && (
+              <>
+                <span>•</span>
+                <span>
+                  Gender:{' '}
+                  <strong className="text-white capitalize">
+                    {studentProfile.gender}
+                  </strong>
+                </span>
+              </>
+            )}
+            {pickupArea && (
+              <>
+                <span>•</span>
+                <span>
+                  Area: <strong className="text-white">{pickupArea}</strong>
+                </span>
+              </>
+            )}
           </p>
         </div>
 
@@ -632,7 +787,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 </label>
 
                 {/* Accuracy Status Badge */}
-                {isLocationConfirmed ? (
+                {!hasValidPickup && !pickupAddress ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                    <span>No location selected</span>
+                  </span>
+                ) : isLocationConfirmed ? (
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                     <span>Confirmed Doorstep Pin</span>
@@ -658,23 +817,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="text-sm sm:text-base font-bold text-slate-900 truncate group-hover:text-blue-600 transition">
-                        {pickupAddress || 'No pickup location set'}
+                        {pickupAddress || 'No pickup location selected'}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs font-mono text-slate-500">
-                        <span className="bg-slate-100 px-2.5 py-0.5 rounded-md text-slate-700 font-semibold border border-slate-200">
-                          {pickupLat.toFixed(5)}, {pickupLng.toFixed(5)}
-                        </span>
-                        {pickupArea && (
-                          <span className="text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 font-sans">
-                            {pickupArea}
+                      {hasValidPickup ? (
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs font-mono text-slate-500">
+                          <span className="bg-slate-100 px-2.5 py-0.5 rounded-md text-slate-700 font-semibold border border-slate-200">
+                            {pickupLat.toFixed(5)}, {pickupLng.toFixed(5)}
                           </span>
-                        )}
-                        {gpsAccuracy !== null && (
-                          <span className="text-[11px] text-slate-500 font-sans">
-                            (Device GPS: ±{gpsAccuracy}m)
-                          </span>
-                        )}
-                      </div>
+                          {pickupArea && (
+                            <span className="text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 font-sans">
+                              {pickupArea}
+                            </span>
+                          )}
+                          {gpsAccuracy !== null && (
+                            <span className="text-[11px] text-slate-500 font-sans">
+                              (Device GPS: ±{gpsAccuracy}m)
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500 mt-1">
+                          Click Locate Me or Choose on Map to set your pickup point.
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -710,11 +875,23 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="flex items-center justify-between mb-2">
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                   <Building className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>2. Drop-Off Destination</span>
+                  <span>2. University / Drop-Off Destination</span>
                 </label>
-                <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">
-                  Auto-Selected Default
-                </span>
+                {destinationAddress ? (
+                  isUsingRegularDest ? (
+                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                      Saved Regular University
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
+                      Custom Booking Destination
+                    </span>
+                  )
+                ) : (
+                  <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+                    Not selected
+                  </span>
+                )}
               </div>
 
               <div className="w-full bg-white border border-slate-300 rounded-2xl p-4 shadow-xs">
@@ -725,23 +902,53 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                        {destinationAddress}
+                        {destinationAddress || 'No university / destination selected'}
                       </div>
-                      <div className="text-xs text-slate-500 mt-1 font-mono">
-                        Coordinates: {destinationLat.toFixed(5)}, {destinationLng.toFixed(5)}
-                      </div>
+                      {hasValidDestination ? (
+                        <div className="text-xs text-slate-500 mt-1 font-mono">
+                          Coordinates: {destinationLat.toFixed(5)}, {destinationLng.toFixed(5)}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-500 mt-1">
+                          Select your university campus or pin your exact drop-off point on the map.
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsDestinationModalOpen(true)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-300 hover:border-indigo-300 rounded-xl text-xs font-bold transition shadow-2xs shrink-0 cursor-pointer"
-                    title="Change to another campus gate, building, or address"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    <span>Change Destination</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {hasSavedRegularDest && !isUsingRegularDest && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSelectDestination({
+                            address: savedRegDestAddress,
+                            lat: savedRegDestLat,
+                            lng: savedRegDestLng,
+                            saveAsDefault: false,
+                          })
+                        }
+                        className="inline-flex items-center justify-center gap-1 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition"
+                        title="Revert to your saved regular university for this booking"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Use Regular</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDestinationSaveAsDefault(!hasSavedRegularDest);
+                        setIsDestinationModalOpen(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-300 hover:border-indigo-300 rounded-xl text-xs font-bold transition shadow-2xs shrink-0 cursor-pointer"
+                      title="Search or pin university / destination"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      <span>{destinationAddress ? 'Change Destination' : 'Select University'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -781,49 +988,55 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
 
               {/* Intelligent Journey Estimation Card */}
-              <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl p-4 space-y-2.5">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
-                    <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
-                      Rove Smart Scheduling Engine
+              {scheduleCalc ? (
+                <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
+                      <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                        Rove Smart Scheduling Engine
+                      </span>
+                    </div>
+
+                    {scheduleCalc.trafficMultiplier > 1.0 && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+                        <span>Morning Rush Factor (+25% buffer)</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+                    <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
+                      <div className="text-[10px] text-slate-500 font-semibold uppercase">Route Distance</div>
+                      <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.distanceKm} km</div>
+                      <div className="text-[10px] text-slate-400">Doorstep to Campus</div>
+                    </div>
+
+                    <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
+                      <div className="text-[10px] text-slate-500 font-semibold uppercase">Est. Transit Time</div>
+                      <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.travelMinutes} mins</div>
+                      <div className="text-[10px] text-slate-400">Traffic-adjusted</div>
+                    </div>
+
+                    <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
+                      <div className="text-[10px] text-slate-500 font-semibold uppercase">Campus Arrival</div>
+                      <div className="font-extrabold text-blue-700 text-sm mt-0.5">{scheduleCalc.targetArrivalTime}</div>
+                      <div className="text-[10px] text-blue-600 font-medium">15m before class</div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-blue-200/60 flex items-center justify-between text-xs font-semibold text-blue-900">
+                    <span>Calculated Suggested Pickup Time:</span>
+                    <span className="text-base font-extrabold text-blue-700 bg-white px-3 py-1 rounded-lg border border-blue-200 shadow-2xs">
+                      {scheduleCalc.suggestedPickupTime}
                     </span>
                   </div>
-
-                  {scheduleCalc.trafficMultiplier > 1.0 && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                      <span>Morning Rush Factor (+25% buffer)</span>
-                    </span>
-                  )}
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
-                  <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
-                    <div className="text-[10px] text-slate-500 font-semibold uppercase">Route Distance</div>
-                    <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.distanceKm} km</div>
-                    <div className="text-[10px] text-slate-400">Doorstep to Campus</div>
-                  </div>
-
-                  <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
-                    <div className="text-[10px] text-slate-500 font-semibold uppercase">Est. Transit Time</div>
-                    <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.travelMinutes} mins</div>
-                    <div className="text-[10px] text-slate-400">Traffic-adjusted</div>
-                  </div>
-
-                  <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
-                    <div className="text-[10px] text-slate-500 font-semibold uppercase">Campus Arrival</div>
-                    <div className="font-extrabold text-blue-700 text-sm mt-0.5">{scheduleCalc.targetArrivalTime}</div>
-                    <div className="text-[10px] text-blue-600 font-medium">15m before class</div>
-                  </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs text-slate-600">
+                  Select both your pickup location and drop-off destination above to calculate your estimated travel time and scheduled pickup time.
                 </div>
-
-                <div className="pt-2 border-t border-blue-200/60 flex items-center justify-between text-xs font-semibold text-blue-900">
-                  <span>Calculated Suggested Pickup Time:</span>
-                  <span className="text-base font-extrabold text-blue-700 bg-white px-3 py-1 rounded-lg border border-blue-200 shadow-2xs">
-                    {scheduleCalc.suggestedPickupTime}
-                  </span>
-                </div>
-              </div>
+              )}
             </div>
 
             {/* AFTERNOON RETURN DROPOFF TIMING */}
@@ -875,7 +1088,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   <Sparkles className="w-5 h-5 text-blue-200" />
                 )}
                 <span>
-                  Book My Ride for {selectedClassStartTime} Class (Pickup at {scheduleCalc.suggestedPickupTime})
+                  {scheduleCalc
+                    ? `Book My Ride for ${selectedClassStartTime} Class (Pickup at ${scheduleCalc.suggestedPickupTime})`
+                    : `Book My Ride for ${selectedClassStartTime} Class`}
                 </span>
               </button>
 
@@ -910,7 +1125,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 truncate max-w-xs mt-0.5">
-                        {ride.pickupAddress} → {ride.destinationAddress || 'Campus Gate'}
+                        {ride.pickupAddress}{ride.destinationAddress ? ` → ${ride.destinationAddress}` : ''}
                       </div>
                     </div>
 
@@ -934,20 +1149,32 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         <div className="lg:col-span-6 space-y-6">
           {/* ASSIGNED DRIVER & VEHICLE CARD */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap mb-4">
               <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                 <Car className="w-5 h-5 text-emerald-600" />
-                Assigned Van & Driver
+                Assigned Van & Live Status
               </h2>
 
-              {isDriverSharing ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-xs font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                  Driver Live On Road
+              {activeTrip ? (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+                    activeTrip.pickupStatusCode === 'completed' || activeTrip.pickupStatusCode === 'picked_up'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : activeTrip.pickupStatusCode === 'approaching_pickup' || activeTrip.pickupStatusCode === 'driver_approaching'
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : isDriverSharing
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {isDriverSharing && activeTrip.pickupStatusCode !== 'completed' && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                  )}
+                  <span>{activeTrip.pickupStatusLabel || pickupStatusLabel || 'Driver assigned'}</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 text-slate-600 rounded-full text-xs font-medium">
-                  {activeTrip ? 'Assigned & Scheduled' : 'Awaiting Assignment'}
+                  {pickupStatusLabel || 'Awaiting Driver Assignment'}
                 </span>
               )}
             </div>
@@ -962,10 +1189,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                     <div>
                       <div className="font-bold text-slate-900 text-base">{activeTrip.driver.name}</div>
-                      <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                      <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5 flex-wrap">
                         <span>License: {activeTrip.driver.license}</span>
                         <span>•</span>
-                        <span className="text-blue-600 font-semibold">Stop #{activeTrip.stopOrder}</span>
+                        <span className="text-blue-600 font-semibold">
+                          Your Pickup Stop #{activeTrip.stopOrder}
+                          {activeTrip.totalStops && activeTrip.totalStops > 1
+                            ? ` of ${activeTrip.totalStops}`
+                            : ''}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -981,48 +1213,68 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                 {/* Vehicle Specs */}
                 {activeTrip.vehicle && (
-                  <div className="grid grid-cols-2 gap-3 text-center">
+                  <div className="grid grid-cols-3 gap-3 text-center">
                     <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-medium">Service</span>
-                      <strong className="text-xs text-slate-800 block truncate">University Shuttle</strong>
+                      <span className="text-[10px] text-slate-400 block font-medium">Vehicle</span>
+                      <strong className="text-xs text-slate-800 block truncate">{activeTrip.vehicle.model || 'Shuttle Van'}</strong>
                     </div>
                     <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-medium">Van Color</span>
+                      <span className="text-[10px] text-slate-400 block font-medium">Plate</span>
+                      <strong className="text-xs text-slate-800 block font-mono">{activeTrip.vehicle.regNumber}</strong>
+                    </div>
+                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
+                      <span className="text-[10px] text-slate-400 block font-medium">Color</span>
                       <strong className="text-xs text-slate-800 block">{activeTrip.vehicle.color || 'White'}</strong>
                     </div>
                   </div>
                 )}
 
-                {/* Real-Time ETA Card (When Sharing) */}
+                {/* Real-Time Sequential ETA Card (ONLY when driver is genuinely sharing live GPS) */}
                 {isDriverSharing && activeTrip.liveTracking ? (
-                  <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl flex items-center justify-between">
+                  <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow">
+                      <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow shrink-0">
                         <Navigation className="w-5 h-5 animate-pulse" />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-emerald-900">Driver En Route</div>
+                        <div className="text-xs font-bold text-emerald-900">
+                          {activeTrip.pickupStatusLabel || 'Driver Live On Road'}
+                        </div>
                         <div className="text-xs text-emerald-700">
-                          {activeTrip.liveTracking.lastAddress || 'Heading toward your pickup stop'}
+                          {activeTrip.stopsAheadCount && activeTrip.stopsAheadCount > 0 && activeTrip.assignmentStatus !== 'picked_up' && activeTrip.assignmentStatus !== 'dropped'
+                            ? `${activeTrip.stopsAheadCount} scheduled pickup${activeTrip.stopsAheadCount > 1 ? 's' : ''} ahead of your stop on shared route`
+                            : activeTrip.liveTracking.etaUnavailableReason
+                            ? activeTrip.liveTracking.etaUnavailableReason
+                            : 'Heading along the road route toward your stop'}
                         </div>
                       </div>
                     </div>
 
-                    <div className="text-right">
+                    <div className="text-right shrink-0">
                       <div className="text-xl font-black text-emerald-800">
-                        ~{activeTrip.liveTracking.etaMinutes || 12} mins
+                        {activeTrip.liveTracking.etaMinutes != null
+                          ? `~${activeTrip.liveTracking.etaMinutes} mins`
+                          : 'ETA unavailable'}
                       </div>
-                      <div className="text-[11px] text-emerald-600 font-medium">
-                        {activeTrip.liveTracking.distanceKm || 3.2} km away
-                      </div>
+                      {activeTrip.liveTracking.distanceKm != null && (
+                        <div className="text-[11px] text-emerald-600 font-medium">
+                          {activeTrip.liveTracking.distanceKm} km by road
+                        </div>
+                      )}
                     </div>
                   </div>
                 ) : (
-                  <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-xl flex items-start gap-3 text-xs text-amber-800">
-                    <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-start gap-3 text-xs text-slate-700">
+                    <AlertCircle className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
                     <div>
-                      <strong className="font-bold block text-amber-900">Live GPS tracking standby</strong>
-                      Your assigned driver has this trip scheduled for {activeTrip.timing}. Real-time GPS location will appear live on the map as soon as your driver starts the trip.
+                      <strong className="font-bold block text-slate-900">
+                        {activeTrip.pickupStatusCode === 'completed'
+                          ? 'Trip Completed'
+                          : 'Live driver location not active yet'}
+                      </strong>
+                      {activeTrip.pickupStatusCode === 'completed'
+                        ? `Your scheduled ${activeTrip.timing} ride has been marked completed.`
+                        : `Your assigned driver is scheduled for ${activeTrip.timing}. Live van marker and ETA will appear automatically once your driver starts live GPS sharing.`}
                     </div>
                   </div>
                 )}
@@ -1032,7 +1284,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <Car className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                 <p className="text-sm font-semibold text-slate-700">No driver assigned yet for {selectedDate}.</p>
                 <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                  Click "Confirm & Request Daily Ride" to request transportation and be assigned to an available van.
+                  No live van location or ETA is available until a driver accepts your ride and starts sharing GPS.
                 </p>
               </div>
             )}
@@ -1046,7 +1298,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 Live Transportation Route Map
               </h3>
               <span className="text-xs text-slate-500">
-                {isDriverSharing ? 'Driver Live On Road' : 'Live GPS Sync'}
+                {isDriverSharing
+                  ? 'Live Driver GPS'
+                  : isLoadingRoute
+                  ? 'Calculating road route...'
+                  : routePoints.length >= 2
+                  ? 'Road Route Ready'
+                  : 'Route Standby'}
               </span>
             </div>
 
@@ -1054,12 +1312,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               markers={mapMarkers}
               routePoints={routePoints}
               routeInfo={routeInfo}
+              routeUnavailableReason={routeUnavailableReason}
               showRouteLine={true}
+              pickupLegendLabel="Your Pickup"
+              dropoffLegendLabel="Your Drop-off"
               isActiveRide={Boolean(
                 activeTrip ||
-                (recentRides && recentRides.some((r) => r.scheduleDate === selectedDate && r.status !== 'cancelled'))
+                (recentRides && recentRides.some((r) => r.scheduleDate === selectedDate && r.status !== 'cancelled')) ||
+                (hasValidPickup && hasValidDestination)
               )}
-              emptyMessage={`No active ride scheduled for ${selectedDate}. Book your daily ride above to view your confirmed pickup location, driving route to campus, and real-time assigned driver tracking.`}
+              emptyMessage={`No active ride scheduled for ${selectedDate}. Select your pickup location and university destination above to preview the road route and track your assigned driver once live.`}
               className="h-96 w-full rounded-xl overflow-hidden border border-slate-200 relative"
             />
           </div>
@@ -1178,7 +1440,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         </div>
       )}
 
-      {/* GOOGLE MAPS PRECISE LOCATION PICKER MODAL */}
+      {/* GOOGLE MAPS PRECISE PICKUP LOCATION PICKER MODAL */}
       <GoogleMapsLocationPickerModal
         isOpen={isMapPickerOpen}
         onClose={() => setIsMapPickerOpen(false)}
@@ -1186,7 +1448,27 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         initialLng={pickupLng}
         initialAddress={pickupAddress}
         initialArea={pickupArea}
+        mode="pickup"
         onConfirmLocation={handleConfirmExactPickupLocation}
+      />
+
+      {/* GOOGLE MAPS UNIVERSITY / DESTINATION PIN PICKER MODAL */}
+      <GoogleMapsLocationPickerModal
+        isOpen={isDestMapPickerOpen}
+        onClose={() => setIsDestMapPickerOpen(false)}
+        initialLat={destinationLat || savedRegDestLat || 33.6844}
+        initialLng={destinationLng || savedRegDestLng || 73.0479}
+        initialAddress={destinationAddress || savedRegDestAddress}
+        mode="destination"
+        defaultSaveAsDefault={!hasSavedRegularDest}
+        onConfirmLocation={async (loc) => {
+          await handleSelectDestination({
+            address: loc.address,
+            lat: loc.latitude,
+            lng: loc.longitude,
+            saveAsDefault: loc.saveAsDefault,
+          });
+        }}
       />
 
       {/* SMART DESTINATION SELECTION MODAL */}
@@ -1199,8 +1481,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   <Building className="w-5 h-5 text-indigo-600" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Select Campus Destination</h3>
-                  <p className="text-xs text-slate-500">Pick a popular campus gate or search any university building</p>
+                  <h3 className="text-base font-bold text-slate-900">Select University / Drop-Off Destination</h3>
+                  <p className="text-xs text-slate-500">
+                    Search your university or drop a pin directly on your campus drop-off gate
+                  </p>
                 </div>
               </div>
               <button
@@ -1212,52 +1496,69 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </button>
             </div>
 
-            {/* Popular Campus Gates 1-Click Options */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
-                Popular Campus Gates & Hubs
-              </label>
+            {/* Saved Regular University Destination Quick Select */}
+            {hasSavedRegularDest && (
               <div className="space-y-2">
-                {POPULAR_CAMPUS_DESTINATIONS.map((dest) => {
-                  const isSelected = destinationAddress === dest.name;
-                  return (
-                    <button
-                      key={dest.id}
-                      type="button"
-                      onClick={() =>
-                        handleSelectDestination({
-                          address: dest.name,
-                          lat: dest.lat,
-                          lng: dest.lng,
-                          saveAsDefault: destinationSaveAsDefault,
-                        })
-                      }
-                      className={`w-full p-3 rounded-xl border text-left transition flex items-start gap-3 ${
-                        isSelected
-                          ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950 ring-2 ring-indigo-500/20'
-                          : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800'
-                      }`}
-                    >
-                      <Building className={`w-4 h-4 mt-0.5 shrink-0 ${isSelected ? 'text-indigo-600' : 'text-slate-400'}`} />
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold text-xs sm:text-sm truncate">{dest.name}</div>
-                        <div className="text-[11px] text-slate-500 truncate">{dest.description}</div>
-                      </div>
-                      {isSelected && <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />}
-                    </button>
-                  );
-                })}
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
+                  Your Saved Regular University
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSelectDestination({
+                      address: savedRegDestAddress,
+                      lat: savedRegDestLat,
+                      lng: savedRegDestLng,
+                      saveAsDefault: false,
+                    })
+                  }
+                  className={`w-full p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
+                    isUsingRegularDest
+                      ? 'border-emerald-600 bg-emerald-50/70 text-emerald-950 ring-2 ring-emerald-500/20'
+                      : 'border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/30 text-slate-800'
+                  }`}
+                >
+                  <Building className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
+                  <div className="flex-1 min-w-0">
+                    <div className="font-bold text-xs sm:text-sm truncate">{savedRegDestAddress}</div>
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      {savedRegDestLat.toFixed(5)}, {savedRegDestLng.toFixed(5)}
+                    </div>
+                  </div>
+                  {isUsingRegularDest && <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />}
+                </button>
               </div>
+            )}
+
+            {/* Pin Directly on Map Button */}
+            <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-2xl flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-indigo-950">Pin Exact University Gate on Map</div>
+                <div className="text-[11px] text-indigo-700">
+                  Ideal if search suggestions don't show your exact entrance gate.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDestinationModalOpen(false);
+                  setIsDestMapPickerOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs shrink-0 cursor-pointer"
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>Pin on Map</span>
+              </button>
             </div>
 
             {/* Custom Location Search */}
             <div className="pt-2 border-t border-slate-100 space-y-2">
               <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
-                Or Search Specific University Building
+                Search University, Campus Gate, or Address (Pakistan)
               </label>
               <LocationSearchInput
                 label=""
-                placeholder="Type campus department, hall, or gate..."
+                placeholder="e.g. Capital University of Science and Technology, NUST, FAST..."
                 initialValue={destinationAddress}
                 showCurrentLocationBtn={false}
                 onSelect={(loc: SelectedLocation) => {
@@ -1271,8 +1572,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               />
             </div>
 
-            {/* Save as default toggle */}
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+            {/* Save as regular toggle */}
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3 flex-wrap">
               <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700">
                 <input
                   type="checkbox"
@@ -1280,7 +1581,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   onChange={(e) => setDestinationSaveAsDefault(e.target.checked)}
                   className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 border-slate-300"
                 />
-                <span>Save as my default campus destination</span>
+                <span>Save as my regular university destination</span>
               </label>
               <button
                 type="button"

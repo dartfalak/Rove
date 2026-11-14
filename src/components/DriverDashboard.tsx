@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Car,
   Navigation,
@@ -12,18 +12,19 @@ import {
   RefreshCw,
   Play,
   Square,
-  Sparkles,
   Calendar,
   CheckCircle2,
-  Power,
   Inbox,
   AlertCircle,
   X,
   ExternalLink,
   Building,
+  Flag,
+  Check,
 } from 'lucide-react';
 import { User, DriverTrip, Vehicle, DriverProfile } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
+import { useRealtimeSync } from '../utils/realtimeClient.ts';
 
 interface DriverDashboardProps {
   currentUser: User;
@@ -48,6 +49,9 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   const [locationStatus, setLocationStatus] = useState<string>('Offline');
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
+  const watchIdRef = useRef<number | null>(null);
 
   // Student pickup location modal & error states
   const [selectedStudentLocation, setSelectedStudentLocation] = useState<{
@@ -72,14 +76,16 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     message: string;
   } | null>(null);
 
-  const [campusCoords, setCampusCoords] = useState<{ lat: number; lng: number }>({
-    lat: 33.6844,
-    lng: 73.0479,
-  });
-  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number }>({
-    lat: 33.705,
-    lng: 73.042,
-  });
+  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [updatingTripId, setUpdatingTripId] = useState<number | null>(null);
+  const [updatingAssignmentId, setUpdatingAssignmentId] = useState<number | null>(null);
+
+  const stopGpsWatch = () => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+  };
 
   const fetchDriverData = async (date: string) => {
     try {
@@ -91,26 +97,29 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
         setDriverProfile(data.driver);
         setVehicle(data.vehicle);
         setIsAvailable(data.driver?.isAvailable ?? true);
-        setTrips(data.trips || []);
+        const fetchedTrips: DriverTrip[] = data.trips || [];
+        setTrips(fetchedTrips);
         setIncomingRequests(data.incomingRequests || []);
 
-        if (data.universityCampus) {
-          setCampusCoords(data.universityCampus);
-        }
-
-        if (data.liveLocation) {
-          setIsSharing(Boolean(data.liveLocation.isSharing));
+        if (data.liveLocation && data.liveLocation.isSharing && data.liveLocation.latitude !== 0 && data.liveLocation.longitude !== 0) {
+          setIsSharing(true);
           setCurrentCoords({
             lat: data.liveLocation.latitude,
             lng: data.liveLocation.longitude,
           });
-          setLocationStatus(
-            data.liveLocation.isSharing ? 'Sharing Live GPS' : 'Standby / Stopped'
-          );
+          setLocationStatus('Sharing Live GPS');
+        } else {
+          setIsSharing(false);
+          setCurrentCoords(null);
+          setLocationStatus('Standby / Stopped');
         }
 
-        if (data.trips && data.trips.length > 0 && !selectedTripId) {
-          setSelectedTripId(data.trips[0].id);
+        if (fetchedTrips.length > 0) {
+          setSelectedTripId((prev) =>
+            prev && fetchedTrips.some((t) => t.id === prev) ? prev : fetchedTrips[0].id
+          );
+        } else {
+          setSelectedTripId(null);
         }
       }
     } catch (err) {
@@ -121,13 +130,24 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     }
   };
 
+  // Real-time WebSocket synchronization + 25s fallback poll
+  useRealtimeSync(currentUser.uid, () => {
+    fetchDriverData(selectedDate);
+  });
+
   useEffect(() => {
     fetchDriverData(selectedDate);
     const interval = setInterval(() => {
       fetchDriverData(selectedDate);
-    }, 5000);
-    return () => clearInterval(interval);
+    }, 25000);
+    return () => {
+      clearInterval(interval);
+    };
   }, [selectedDate, currentUser.uid]);
+
+  useEffect(() => {
+    return () => stopGpsWatch();
+  }, []);
 
   // Toggle Availability
   const handleToggleAvailability = async () => {
@@ -151,9 +171,12 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     }
   };
 
-  // Accept a student ride request
-  const handleAcceptRide = async (scheduleId: number, tripType: 'pickup' | 'dropoff') => {
+  // Accept a complete student ride request
+  const handleAcceptRide = async (scheduleId: number) => {
+    if (acceptingId !== null) return;
     setAcceptingId(scheduleId);
+    setActionError(null);
+    setActionSuccess(null);
     try {
       const res = await fetch('/api/driver/accept-ride', {
         method: 'POST',
@@ -161,16 +184,22 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           'Content-Type': 'application/json',
           'x-uniride-user': currentUser.uid,
         },
-        body: JSON.stringify({ scheduleId, tripType }),
+        body: JSON.stringify({ scheduleId }),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        const data = await res.json();
-        setActionSuccess(data.message || 'Ride accepted successfully!');
+        setActionSuccess(data.message || 'Ride accepted and added to your assigned trips!');
         await fetchDriverData(selectedDate);
         setTimeout(() => setActionSuccess(null), 4000);
+      } else {
+        setActionError(data.error || 'Unable to accept ride request.');
+        await fetchDriverData(selectedDate);
+        setTimeout(() => setActionError(null), 5000);
       }
     } catch (err) {
       console.error('Failed to accept ride:', err);
+      setActionError('Network error while accepting ride. Please try again.');
+      setTimeout(() => setActionError(null), 5000);
     } finally {
       setAcceptingId(null);
     }
@@ -212,8 +241,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       phone: req.studentPhone,
       scheduleId: req.scheduleId,
       isLocationConfirmed: Boolean(req.isLocationConfirmed),
-      classStartTime: req.classStartTime || '8:00 AM',
-      destinationAddress: req.destinationAddress || 'Main University Campus Gate',
+      classStartTime: req.classStartTime || undefined,
+      destinationAddress: req.destinationAddress || undefined,
       destinationLat: req.destinationLat,
       destinationLng: req.destinationLng,
     });
@@ -253,147 +282,361 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       lng: numLng,
       phone: stop.student?.phone,
       isLocationConfirmed: Boolean(stop.student?.isLocationConfirmed),
-      classStartTime: stop.student?.classStartTime || '8:00 AM',
-      destinationAddress: stop.student?.destination || 'Main University Campus Gate',
+      classStartTime: stop.student?.classStartTime || undefined,
+      destinationAddress: stop.student?.destination || undefined,
+      destinationLat: stop.student?.destinationLat,
+      destinationLng: stop.student?.destinationLng,
     });
   };
 
-  // Toggle Live GPS Location Sharing
+  // Toggle Live GPS Location Sharing using real device GPS only
   const handleToggleTracking = async () => {
-    const nextState = !isSharing;
-    try {
-      const res = await fetch('/api/driver/toggle-tracking', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
-        body: JSON.stringify({
-          isSharing: nextState,
-          activeTripId: selectedTripId,
-          latitude: currentCoords.lat,
-          longitude: currentCoords.lng,
-        }),
-      });
-
-      if (res.ok) {
-        setIsSharing(nextState);
-        setLocationStatus(nextState ? 'Sharing Live GPS' : 'Standby / Stopped');
-        fetchDriverData(selectedDate);
-      }
-    } catch (err) {
-      console.error('Failed to toggle tracking:', err);
-    }
-  };
-
-  // Simulate vehicle moving along route step-by-step
-  const handleSimulateStep = async () => {
-    try {
-      const res = await fetch('/api/driver/simulate-step', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
-        body: JSON.stringify({
-          tripId: selectedTripId,
-        }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.location) {
-          setCurrentCoords({
-            lat: data.location.latitude,
-            lng: data.location.longitude,
-          });
-          setIsSharing(true);
-        }
-        fetchDriverData(selectedDate);
-      }
-    } catch (err) {
-      console.error('Failed to simulate step:', err);
-    }
-  };
-
-  // Device GPS
-  const handleUseDeviceGps = () => {
-    if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setCurrentCoords({ lat, lng });
-
-        await fetch('/api/driver/location', {
+    setActionError(null);
+    if (isSharing) {
+      stopGpsWatch();
+      try {
+        const res = await fetch('/api/driver/toggle-tracking', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'x-uniride-user': currentUser.uid,
           },
           body: JSON.stringify({
-            latitude: lat,
-            longitude: lng,
-            heading: pos.coords.heading || 0,
-            speed: pos.coords.speed || 30,
-            lastAddress: 'Live GPS from driver device',
+            isSharing: false,
+            activeTripId: selectedTripId,
           }),
         });
+        if (res.ok) {
+          setIsSharing(false);
+          setLocationStatus('Standby / Stopped');
+          fetchDriverData(selectedDate);
+        }
+      } catch (err) {
+        console.error('Failed to stop tracking:', err);
+      }
+      return;
+    }
 
-        setIsSharing(true);
-        fetchDriverData(selectedDate);
+    if (!navigator.geolocation) {
+      setActionError('Geolocation is not supported by your browser or device.');
+      return;
+    }
+
+    setIsLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        try {
+          const res = await fetch('/api/driver/toggle-tracking', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-uniride-user': currentUser.uid,
+            },
+            body: JSON.stringify({
+              isSharing: true,
+              activeTripId: selectedTripId,
+              latitude: lat,
+              longitude: lng,
+              heading: pos.coords.heading ?? 0,
+              speed: pos.coords.speed ?? 0,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setActionError(data.error || 'Failed to start live GPS sharing.');
+            return;
+          }
+
+          setCurrentCoords({ lat, lng });
+          setIsSharing(true);
+          setLocationStatus('Sharing Live GPS');
+
+          stopGpsWatch();
+          watchIdRef.current = navigator.geolocation.watchPosition(
+            async (watchPos) => {
+              const wLat = Number(watchPos.coords.latitude.toFixed(6));
+              const wLng = Number(watchPos.coords.longitude.toFixed(6));
+              setCurrentCoords({ lat: wLat, lng: wLng });
+              await fetch('/api/driver/location', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-uniride-user': currentUser.uid,
+                },
+                body: JSON.stringify({
+                  latitude: wLat,
+                  longitude: wLng,
+                  heading: watchPos.coords.heading ?? 0,
+                  speed: watchPos.coords.speed ?? 0,
+                  isSharing: true,
+                  lastAddress: 'Live GPS from driver device',
+                }),
+              }).catch(() => {});
+            },
+            () => {},
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+          );
+
+          fetchDriverData(selectedDate);
+        } catch (err) {
+          console.error('Failed to start tracking:', err);
+          setActionError('Failed to start live GPS sharing.');
+        } finally {
+          setIsLocatingGps(false);
+        }
       },
       (err) => {
-        console.warn('Geolocation error:', err.message);
-      }
+        setIsLocatingGps(false);
+        setActionError(
+          err.code === err.PERMISSION_DENIED
+            ? 'Location permission denied. Allow device GPS access to share your live location.'
+            : 'Unable to acquire device GPS coordinates. Please try again.'
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
+  };
+
+  // Real Device GPS Refresh
+  const handleUseDeviceGps = () => {
+    setActionError(null);
+    if (!navigator.geolocation) {
+      setActionError('Geolocation is not supported by your browser or device.');
+      return;
+    }
+    setIsLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        try {
+          const res = await fetch('/api/driver/location', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-uniride-user': currentUser.uid,
+            },
+            body: JSON.stringify({
+              latitude: lat,
+              longitude: lng,
+              heading: pos.coords.heading ?? 0,
+              speed: pos.coords.speed ?? 0,
+              isSharing: true,
+              lastAddress: 'Live GPS from driver device',
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setActionError(data.error || 'Failed to update device GPS coordinates.');
+          } else {
+            setCurrentCoords({ lat, lng });
+            setIsSharing(true);
+            setLocationStatus('Sharing Live GPS');
+            setActionSuccess(`Live device GPS updated (${lat.toFixed(5)}, ${lng.toFixed(5)}).`);
+            setTimeout(() => setActionSuccess(null), 3500);
+            fetchDriverData(selectedDate);
+          }
+        } catch (err) {
+          setActionError('Failed to send device GPS coordinates.');
+        } finally {
+          setIsLocatingGps(false);
+        }
+      },
+      (err) => {
+        setIsLocatingGps(false);
+        setActionError(
+          err.code === err.PERMISSION_DENIED
+            ? 'Location permission denied. Please grant location permission in browser settings.'
+            : 'Unable to acquire device GPS coordinates.'
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    );
+  };
+
+  // Trip & Stop Progression Actions
+  const handleStartTrip = async (tripId: number) => {
+    if (updatingTripId !== null) return;
+    setUpdatingTripId(tripId);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/driver/trips/${tripId}/start`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+        body: JSON.stringify(
+          currentCoords
+            ? { latitude: currentCoords.lat, longitude: currentCoords.lng, heading: 0, speed: 0 }
+            : {}
+        ),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || 'Could not start route.');
+      } else {
+        setActionSuccess('Route started! Assigned students have been notified.');
+        await fetchDriverData(selectedDate);
+        setTimeout(() => setActionSuccess(null), 4000);
+      }
+    } catch {
+      setActionError('Network error starting route.');
+    } finally {
+      setUpdatingTripId(null);
+    }
+  };
+
+  const handleCompleteTrip = async (tripId: number) => {
+    if (updatingTripId !== null) return;
+    setUpdatingTripId(tripId);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/driver/trips/${tripId}/complete`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || 'Could not complete trip.');
+      } else {
+        setActionSuccess('Trip marked completed.');
+        await fetchDriverData(selectedDate);
+        setTimeout(() => setActionSuccess(null), 4000);
+      }
+    } catch {
+      setActionError('Network error completing trip.');
+    } finally {
+      setUpdatingTripId(null);
+    }
+  };
+
+  const handleUpdateStopStatus = async (
+    assignmentId: number,
+    status: 'approaching' | 'picked_up' | 'dropped'
+  ) => {
+    if (updatingAssignmentId !== null) return;
+    setUpdatingAssignmentId(assignmentId);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await fetch(`/api/driver/assignments/${assignmentId}/status`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || 'Unable to update stop status.');
+        await fetchDriverData(selectedDate);
+        setTimeout(() => setActionError(null), 5000);
+      } else {
+        const labelMap = {
+          approaching: 'Driver approaching notification sent to student.',
+          picked_up: 'Student marked picked up. Shared route & ETAs updated.',
+          dropped: 'Student marked dropped off.',
+        };
+        setActionSuccess(labelMap[status]);
+        await fetchDriverData(selectedDate);
+        setTimeout(() => setActionSuccess(null), 4000);
+      }
+    } catch {
+      setActionError('Network error updating stop status.');
+    } finally {
+      setUpdatingAssignmentId(null);
+    }
   };
 
   const activeTrip = trips.find((t) => t.id === selectedTripId) || trips[0];
 
-  // Map markers for driver route
-  const mapMarkers: MapMarker[] = [
-    {
+  // Collect real unique university/drop-off destinations from assigned students
+  const uniqueDestinations: Array<{ address: string; lat: number; lng: number }> = [];
+  if (activeTrip?.stops) {
+    const seen = new Set<string>();
+    for (const stop of activeTrip.stops) {
+      const dLat = stop.student.destinationLat;
+      const dLng = stop.student.destinationLng;
+      const dAddr = stop.student.destination;
+      if (dLat && dLng && dLat !== 0 && dLng !== 0) {
+        const key = `${dLat.toFixed(4)},${dLng.toFixed(4)}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          uniqueDestinations.push({
+            address: dAddr || 'Student Drop-off Destination',
+            lat: dLat,
+            lng: dLng,
+          });
+        }
+      }
+    }
+  }
+
+  // Map markers for driver continuous shared route
+  const mapMarkers: MapMarker[] = [];
+
+  if (isSharing && currentCoords && currentCoords.lat !== 0 && currentCoords.lng !== 0) {
+    mapMarkers.push({
       id: 'driver-pos',
       lat: currentCoords.lat,
       lng: currentCoords.lng,
       type: 'driver',
       title: 'Your Van (Campus Shuttle)',
       subtitle: `${vehicle?.capacity || 14} Seats • Active`,
-      badge: isSharing ? 'Live Moving' : 'Current Pos',
-      isSharing,
-    },
-    {
-      id: 'campus',
-      lat: campusCoords.lat,
-      lng: campusCoords.lng,
-      type: 'campus',
-      title: 'University Campus Gate',
-      subtitle: 'Main Dropoff / Pickup Hub',
-      badge: 'Campus Hub',
-    },
-  ];
+      badge: 'Live GPS',
+      isSharing: true,
+    });
+  }
 
   if (activeTrip && activeTrip.stops) {
     activeTrip.stops.forEach((stop) => {
       const lat = stop.student.latitude || stop.student.lat;
       const lng = stop.student.longitude || stop.student.lng;
       if (lat && lng) {
+        const isNextStop = stop.assignmentId === activeTrip.nextStopAssignmentId;
         mapMarkers.push({
           id: `stop-${stop.assignmentId}`,
           lat,
           lng,
           type: 'stop',
           title: `Stop #${stop.stopOrder}: ${stop.student.name}`,
-          subtitle: `${stop.student.address} (${stop.student.area})`,
-          badge: `#${stop.stopOrder}`,
+          subtitle: `${stop.student.address}${stop.student.area ? ` (${stop.student.area})` : ''}`,
+          badge:
+            stop.status === 'picked_up'
+              ? 'Picked Up'
+              : stop.status === 'dropped'
+              ? 'Dropped'
+              : stop.etaMinutes != null
+              ? `#${stop.stopOrder} • ~${stop.etaMinutes}m`
+              : `#${stop.stopOrder}`,
+          stopOrder: stop.stopOrder,
+          stopStatus: stop.status,
+          isNextStop,
         });
       }
     });
   }
+
+  uniqueDestinations.forEach((dest, idx) => {
+    mapMarkers.push({
+      id: `dest-${idx}`,
+      lat: dest.lat,
+      lng: dest.lng,
+      type: 'campus',
+      title: dest.address,
+      subtitle: 'Confirmed Student Drop-off Destination',
+      badge: 'Drop-off',
+    });
+  });
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
@@ -446,7 +689,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
 
             <button
               onClick={handleToggleTracking}
-              className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md ${
+              disabled={isLocatingGps}
+              className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md disabled:opacity-50 ${
                 isSharing
                   ? 'bg-rose-600 hover:bg-rose-700 text-white'
                   : 'bg-emerald-600 hover:bg-emerald-700 text-white'
@@ -458,28 +702,22 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                 </>
               ) : (
                 <>
-                  <Play className="w-4 h-4" /> Start Live GPS Sharing
+                  <Play className="w-4 h-4" /> {isLocatingGps ? 'Acquiring Device GPS...' : 'Start Live GPS Sharing'}
                 </>
               )}
             </button>
 
-            {/* Simulation / Geolocation buttons */}
+            {/* Real Device Geolocation Refresh */}
             <div className="flex items-center gap-2 pt-1">
               <button
-                onClick={handleSimulateStep}
-                title="Simulates driving movement for demonstration"
-                className="flex-1 py-1.5 px-2 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border border-indigo-500/30 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1"
-              >
-                <Sparkles className="w-3 h-3 text-indigo-400" />
-                Simulate Step
-              </button>
-              <button
+                type="button"
                 onClick={handleUseDeviceGps}
-                title="Use device GPS"
-                className="flex-1 py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1"
+                disabled={isLocatingGps}
+                title="Acquire fresh coordinates from your device GPS"
+                className="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1 disabled:opacity-50"
               >
                 <Navigation className="w-3 h-3 text-emerald-400" />
-                Device GPS
+                {isLocatingGps ? 'Reading Device GPS...' : 'Update Device GPS'}
               </button>
             </div>
           </div>
@@ -490,6 +728,13 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
         <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold rounded-xl flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           {actionSuccess}
+        </div>
+      )}
+
+      {actionError && (
+        <div className="p-4 bg-rose-50 border border-rose-200 text-rose-900 text-xs font-bold rounded-xl flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          {actionError}
         </div>
       )}
 
@@ -547,9 +792,11 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <h4 className="font-bold text-sm text-slate-900 truncate">{req.studentName}</h4>
-                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shrink-0">
-                        ID: {req.studentId || 'Student'}
-                      </span>
+                      {req.studentId && (
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shrink-0">
+                          ID: {req.studentId}
+                        </span>
+                      )}
                     </div>
 
                     <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 shrink-0">
@@ -579,17 +826,21 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                   </p>
 
                   {/* Destination Address */}
-                  <p className="text-xs text-slate-600 flex items-start gap-1.5">
-                    <Building className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
-                    <span className="truncate font-medium">{req.destinationAddress || 'Main University Campus Gate'}</span>
-                  </p>
+                  {req.destinationAddress && (
+                    <p className="text-xs text-slate-600 flex items-start gap-1.5">
+                      <Building className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                      <span className="truncate font-medium">{req.destinationAddress}</span>
+                    </p>
+                  )}
 
                   {/* Timings */}
                   <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-700">
-                    <span className="bg-blue-100 text-blue-800 px-2 py-0.5 rounded flex items-center gap-1">
-                      <Clock className="w-3 h-3 text-blue-600" />
-                      Class: {req.classStartTime || '8:00 AM'}
-                    </span>
+                    {req.classStartTime && (
+                      <span className="bg-blue-100 text-blue-800 px-2 py-0.5 rounded flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-blue-600" />
+                        Class: {req.classStartTime}
+                      </span>
+                    )}
                     <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
                       Pickup: {req.pickupTiming}
                     </span>
@@ -610,39 +861,26 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                       <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                       <span>Location</span>
                     </button>
-                    <a
-                      href={`tel:${req.studentPhone}`}
-                      className="p-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition"
-                      title="Call student"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                    </a>
+                    {req.studentPhone && (
+                      <a
+                        href={`tel:${req.studentPhone}`}
+                        className="p-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold transition"
+                        title="Call student"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1.5 flex-1 justify-end">
-                    {req.status === 'accepted' ? (
-                      <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-[11px] font-bold border border-emerald-200 flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                        Ride Accepted
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          onClick={() => handleAcceptRide(req.scheduleId, 'pickup')}
-                          disabled={acceptingId === req.scheduleId}
-                          className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
-                        >
-                          {acceptingId === req.scheduleId ? 'Accepting...' : 'Accept Pickup'}
-                        </button>
-                        <button
-                          onClick={() => handleAcceptRide(req.scheduleId, 'dropoff')}
-                          disabled={acceptingId === req.scheduleId}
-                          className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50"
-                        >
-                          Accept Dropoff
-                        </button>
-                      </>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleAcceptRide(req.scheduleId)}
+                      disabled={acceptingId !== null}
+                      className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {acceptingId === req.scheduleId ? 'Accepting...' : 'Accept Ride'}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -650,7 +888,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           </div>
         ) : (
           <div className="py-8 text-center text-slate-400 text-xs italic">
-            No pending student ride requests for this date yet.
+            No incoming ride requests.
           </div>
         )}
       </div>
@@ -715,83 +953,218 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           {/* LEFT: Student Stop Manifest in Route Sequence */}
           <div className="lg:col-span-6 space-y-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+              <div className="flex items-center justify-between gap-3 flex-wrap mb-4 pb-3 border-b border-slate-100">
                 <div>
                   <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                     <Users className="w-5 h-5 text-blue-600" />
                     Route Stops & Student Manifest
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Stops are optimized in geographical pick-up sequence.
+                    Optimized shared pickup sequence ({activeTrip.stops?.length || 0} / {vehicle?.capacity || 14} seats).
                   </p>
                 </div>
 
-                <span className="px-3 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-bold font-mono">
-                  {activeTrip.stops?.length || 0} / {vehicle?.capacity || 14} Students
-                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold uppercase ${
+                      activeTrip.status === 'on_the_way'
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : activeTrip.status === 'completed'
+                        ? 'bg-slate-200 text-slate-700'
+                        : 'bg-blue-100 text-blue-800 border border-blue-200'
+                    }`}
+                  >
+                    {activeTrip.status.replace(/_/g, ' ')}
+                  </span>
+
+                  {activeTrip.status === 'scheduled' && (
+                    <button
+                      type="button"
+                      disabled={updatingTripId === activeTrip.id}
+                      onClick={() => handleStartTrip(activeTrip.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{updatingTripId === activeTrip.id ? 'Starting...' : 'Start Route'}</span>
+                    </button>
+                  )}
+
+                  {activeTrip.status !== 'completed' && activeTrip.stops && activeTrip.stops.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={updatingTripId === activeTrip.id}
+                      onClick={() => handleCompleteTrip(activeTrip.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>Complete Trip</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {activeTrip.stops && activeTrip.stops.length > 0 ? (
                 <div className="space-y-3">
-                  {activeTrip.stops.map((stop) => (
-                    <div
-                      key={stop.assignmentId}
-                      className="p-4 bg-slate-50 hover:bg-slate-100/80 rounded-xl border border-slate-200 transition flex items-start justify-between gap-4"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
-                          #{stop.stopOrder}
+                  {activeTrip.stops.map((stop) => {
+                    const isNextStop = stop.assignmentId === activeTrip.nextStopAssignmentId;
+                    const isPickedUp = stop.status === 'picked_up';
+                    const isDropped = stop.status === 'dropped';
+                    const isApproaching = stop.status === 'approaching';
+                    const isUpdating = updatingAssignmentId === stop.assignmentId;
+
+                    return (
+                      <div
+                        key={stop.assignmentId}
+                        className={`p-4 rounded-xl border transition space-y-3 ${
+                          isNextStop
+                            ? 'bg-rose-50/50 border-rose-300 ring-2 ring-rose-500/15'
+                            : isPickedUp || isDropped
+                            ? 'bg-emerald-50/40 border-emerald-200'
+                            : 'bg-slate-50 hover:bg-slate-100/80 border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div
+                              className={`w-8 h-8 rounded-full text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs ${
+                                isPickedUp || isDropped
+                                  ? 'bg-emerald-600'
+                                  : isNextStop
+                                  ? 'bg-rose-600'
+                                  : 'bg-blue-600'
+                              }`}
+                            >
+                              {isPickedUp || isDropped ? '✓' : `#${stop.stopOrder}`}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4 className="font-bold text-slate-900 text-sm">{stop.student.name}</h4>
+                                {isNextStop && !isPickedUp && !isDropped && (
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-rose-600 text-white">
+                                    Next Pickup
+                                  </span>
+                                )}
+                                <span
+                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                    isDropped
+                                      ? 'bg-slate-200 text-slate-700'
+                                      : isPickedUp
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : isApproaching
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : 'bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {stop.status.replace(/_/g, ' ')}
+                                </span>
+                                {stop.etaMinutes != null && !isPickedUp && !isDropped && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                    ETA ~{stop.etaMinutes} min ({stop.distanceKm} km)
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs font-medium text-slate-700 mt-1 flex items-start gap-1.5">
+                                <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                                <span>
+                                  {stop.student.address}
+                                  {stop.student.area ? ` (${stop.student.area})` : ''}
+                                </span>
+                              </p>
+                              {stop.student.destination && (
+                                <p className="text-xs text-indigo-700 font-medium mt-0.5 flex items-start gap-1.5">
+                                  <Building className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                                  <span>Drop-off: {stop.student.destination}</span>
+                                </p>
+                              )}
+                              {stop.student.studentIdNumber && (
+                                <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                                  ID: {stop.student.studentIdNumber}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleViewStopLocation(stop)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition shadow-2xs"
+                              title={`View ${stop.student.name}'s Pickup Location on Map`}
+                            >
+                              <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                              <span>Location</span>
+                            </button>
+                            <a
+                              href={`tel:${stop.student.phone}`}
+                              className="p-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-xs"
+                              title={`Call ${stop.student.name}`}
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                            </a>
+                          </div>
                         </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h4 className="font-bold text-slate-900 text-sm">{stop.student.name}</h4>
-                            {stop.student.gender && (
-                              <span className="text-[10px] font-semibold uppercase px-1.5 py-0.2 rounded bg-slate-200 text-slate-700">
-                                {stop.student.gender}
-                              </span>
+
+                        {/* Driver Stop Status Action Controls */}
+                        {activeTrip.status !== 'completed' && !isDropped && (
+                          <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-2 justify-end">
+                            {!isApproaching && !isPickedUp && (
+                              <button
+                                type="button"
+                                disabled={updatingAssignmentId !== null}
+                                onClick={() => handleUpdateStopStatus(stop.assignmentId, 'approaching')}
+                                className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                              >
+                                {isUpdating ? 'Updating...' : 'Mark Approaching'}
+                              </button>
+                            )}
+                            {!isPickedUp && (
+                              <button
+                                type="button"
+                                disabled={updatingAssignmentId !== null}
+                                onClick={() => handleUpdateStopStatus(stop.assignmentId, 'picked_up')}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>{isUpdating ? 'Updating...' : 'Mark Picked Up'}</span>
+                              </button>
+                            )}
+                            {isPickedUp && (
+                              <button
+                                type="button"
+                                disabled={updatingAssignmentId !== null}
+                                onClick={() => handleUpdateStopStatus(stop.assignmentId, 'dropped')}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>{isUpdating ? 'Updating...' : 'Mark Dropped Off'}</span>
+                              </button>
                             )}
                           </div>
-                          <p className="text-xs font-medium text-slate-600 mt-1 flex items-center gap-1.5">
-                            <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                            {stop.student.address} ({stop.student.area})
-                          </p>
-                          <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                            ID: {stop.student.studentIdNumber || 'N/A'}
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Real University / Drop-off Destination End Stops */}
+                  {uniqueDestinations.length > 0 ? (
+                    uniqueDestinations.map((dest, idx) => (
+                      <div key={idx} className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow">
+                          <Building className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="font-bold text-indigo-950 text-sm truncate">{dest.address}</h4>
+                          <p className="text-xs text-indigo-700 font-mono">
+                            Confirmed Drop-off • {dest.lat.toFixed(5)}, {dest.lng.toFixed(5)}
                           </p>
                         </div>
                       </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleViewStopLocation(stop)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition shadow-2xs"
-                          title={`View ${stop.student.name}'s Pickup Location on Map`}
-                        >
-                          <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                          <span>Location</span>
-                        </button>
-                        <a
-                          href={`tel:${stop.student.phone}`}
-                          className="p-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-xs"
-                          title={`Call ${stop.student.name}`}
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                        </a>
-                      </div>
+                    ))
+                  ) : (
+                    <div className="p-4 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-600">
+                      Destination coordinates unavailable for assigned stops.
                     </div>
-                  ))}
-
-                  {/* University Campus Gate End Stop */}
-                  <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow">
-                      🏁
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-indigo-950 text-sm">University Main Gate</h4>
-                      <p className="text-xs text-indigo-700">Destination for pickup trip</p>
-                    </div>
-                  </div>
+                  )}
                 </div>
               ) : (
                 <div className="py-12 text-center text-slate-400 text-sm">
@@ -801,37 +1174,46 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
             </div>
           </div>
 
-          {/* RIGHT: Live Route Map */}
+          {/* RIGHT: Live Continuous Shared Route Map */}
           <div className="lg:col-span-6 space-y-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <Compass className="w-5 h-5 text-indigo-600" />
-                  Route Navigation & Van Position
+                  Shared Road Route & Van Position
                 </h3>
                 <span className="text-xs text-slate-500">
-                  {isSharing ? 'Live GPS Active' : 'Standby'}
+                  {isSharing ? 'Live GPS Active' : 'GPS Standby'}
                 </span>
               </div>
 
               <TransportationMap
                 markers={mapMarkers}
+                routePoints={activeTrip.sharedRoutePoints || []}
+                routeInfo={activeTrip.routeInfo || null}
+                routeUnavailableReason={activeTrip.routeUnavailableReason || null}
                 showRouteLine={true}
-                className="h-[460px] w-full rounded-xl overflow-hidden border border-slate-200"
+                pickupLegendLabel="Student Stops"
+                dropoffLegendLabel="University Drop-offs"
+                className="h-[460px] w-full rounded-xl overflow-hidden border border-slate-200 relative"
               />
 
-              <div className="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs text-slate-600">
+              <div className="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                 <div className="flex items-center gap-2">
                   <span className="w-3 h-3 rounded-full bg-slate-900 border-2 border-emerald-400 inline-block" />
-                  <span>Your Van</span>
+                  <span>Your Van {isSharing ? '(Live)' : '(Offline)'}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-full bg-rose-600 inline-block" />
+                  <span>Next Pickup</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="w-3 h-3 rounded-full bg-blue-600 inline-block" />
-                  <span>Student Stops (#1, #2...)</span>
+                  <span>Scheduled Stops</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="w-3 h-3 rounded-md bg-indigo-600 inline-block" />
-                  <span>University Campus</span>
+                  <span>Student Drop-offs</span>
                 </div>
               </div>
             </div>
@@ -840,10 +1222,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
           <Car className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <h3 className="text-base font-bold text-slate-700">No active trips for {selectedDate}</h3>
-          <p className="text-xs text-slate-500 mt-1">
-            Accept incoming student ride requests from the section above to generate your trip routes.
-          </p>
+          <h3 className="text-base font-bold text-slate-700">No assigned trips.</h3>
         </div>
       )}
 
@@ -969,26 +1348,37 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                       subtitle: selectedStudentLocation.address,
                       badge: 'Pickup Point',
                     },
-                    {
-                      id: 'driver-live-van',
-                      lat: currentCoords.lat,
-                      lng: currentCoords.lng,
-                      type: 'driver',
-                      title: 'Your Van',
-                      badge: isSharing ? 'Live Moving' : 'Your Location',
-                      isSharing,
-                    },
-                    {
-                      id: 'campus-gate-point',
-                      lat: campusCoords.lat,
-                      lng: campusCoords.lng,
-                      type: 'campus',
-                      title: 'Campus Main Gate',
-                      badge: 'Campus',
-                    },
+                    ...(isSharing && currentCoords && currentCoords.lat !== 0 && currentCoords.lng !== 0
+                      ? [
+                          {
+                            id: 'driver-live-van',
+                            lat: currentCoords.lat,
+                            lng: currentCoords.lng,
+                            type: 'driver' as const,
+                            title: 'Your Van',
+                            badge: 'Live GPS',
+                            isSharing: true,
+                          },
+                        ]
+                      : []),
+                    ...(selectedStudentLocation.destinationLat &&
+                    selectedStudentLocation.destinationLng &&
+                    selectedStudentLocation.destinationLat !== 0 &&
+                    selectedStudentLocation.destinationLng !== 0
+                      ? [
+                          {
+                            id: 'student-destination-point',
+                            lat: selectedStudentLocation.destinationLat,
+                            lng: selectedStudentLocation.destinationLng,
+                            type: 'campus' as const,
+                            title: selectedStudentLocation.destinationAddress || 'Student Drop-off Destination',
+                            badge: 'Drop-off',
+                          },
+                        ]
+                      : []),
                   ]}
                   showRouteLine={true}
-                  className="h-[340px] w-full"
+                  className="h-[340px] w-full relative"
                 />
 
                 <div className="absolute bottom-3 left-3 z-[400] bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-800 shadow flex items-center gap-2">
@@ -1012,23 +1402,15 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    disabled={acceptingId !== null}
                     onClick={() => {
-                      handleAcceptRide(selectedStudentLocation.scheduleId!, 'pickup');
+                      const sid = selectedStudentLocation.scheduleId!;
                       setSelectedStudentLocation(null);
+                      handleAcceptRide(sid);
                     }}
-                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50"
                   >
-                    Accept Pickup Trip
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleAcceptRide(selectedStudentLocation.scheduleId!, 'dropoff');
-                      setSelectedStudentLocation(null);
-                    }}
-                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
-                  >
-                    Accept Dropoff Trip
+                    {acceptingId === selectedStudentLocation.scheduleId ? 'Accepting...' : 'Accept Ride'}
                   </button>
                 </div>
               )}

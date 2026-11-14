@@ -1,7 +1,9 @@
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import * as dotenv from 'dotenv';
+import { WebSocketServer, WebSocket } from 'ws';
 import { db } from './src/db/index.ts';
 import {
   approvedDriverEmails,
@@ -24,7 +26,6 @@ import {
 } from './src/middleware/auth.ts';
 import { seedDatabaseIfEmpty } from './src/db/seed.ts';
 import {
-  calculateDistanceKm,
   runIntelligentAssignment,
   UNIVERSITY_COORDS,
 } from './src/server/assignmentAlgorithm.ts';
@@ -32,9 +33,16 @@ import {
   createToken,
   hashPassword,
   verifyPassword,
+  verifyToken,
 } from './src/server/authHelper.ts';
 import { reverseGeocode, searchLocations } from './src/server/locationService.ts';
 import { computeRoute } from './src/server/routeService.ts';
+import {
+  buildSharedTripRoute,
+  isDriverLocationLiveAndFresh,
+  optimizeStopSequence,
+  StopRecordForRoute,
+} from './src/server/sharedRouteService.ts';
 import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from './src/utils/pakistanBoundary.ts';
 import { validatePakistaniPhone } from './src/utils/phoneValidation.ts';
 
@@ -45,6 +53,104 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Real-time WebSocket registry (per userId)
+const wsClientsByUserId = new Map<number, Set<WebSocket>>();
+const driverDisconnectTimers = new Map<number, NodeJS.Timeout>();
+
+function notifyUserIds(userIds: number[], payload: Record<string, any>) {
+  const uniqueIds = Array.from(new Set(userIds));
+  const serialized = JSON.stringify(payload);
+  for (const uid of uniqueIds) {
+    const sockets = wsClientsByUserId.get(uid);
+    if (!sockets) continue;
+    for (const sock of sockets) {
+      if (sock.readyState === WebSocket.OPEN) {
+        sock.send(serialized);
+      }
+    }
+  }
+}
+
+async function broadcastTripSync(tripId: number, reason: string) {
+  try {
+    const tripRows = await db
+      .select({
+        driverUserId: driverProfiles.userId,
+      })
+      .from(trips)
+      .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
+      .where(eq(trips.id, tripId));
+
+    const studentRows = await db
+      .select({
+        studentUserId: studentProfiles.userId,
+      })
+      .from(driverAssignments)
+      .innerJoin(studentProfiles, eq(studentProfiles.id, driverAssignments.studentId))
+      .where(eq(driverAssignments.tripId, tripId));
+
+    const targetIds: number[] = [];
+    if (tripRows[0]?.driverUserId) targetIds.push(tripRows[0].driverUserId);
+    for (const sr of studentRows) {
+      if (sr.studentUserId) targetIds.push(sr.studentUserId);
+    }
+
+    notifyUserIds(targetIds, {
+      type: 'sync:refresh',
+      tripId,
+      reason,
+      timestamp: Date.now(),
+    });
+  } catch (err) {
+    console.warn('broadcastTripSync warning:', err);
+  }
+}
+
+async function broadcastDriverTripsSync(driverId: number, driverUserId: number, reason: string) {
+  try {
+    const driverTrips = await db
+      .select({ id: trips.id })
+      .from(trips)
+      .where(and(eq(trips.driverId, driverId), or(eq(trips.status, 'scheduled'), eq(trips.status, 'on_the_way'))));
+
+    const targetIds: number[] = [driverUserId];
+    if (driverTrips.length > 0) {
+      const tripIds = driverTrips.map((t) => t.id);
+      const studentRows = await db
+        .select({ studentUserId: studentProfiles.userId })
+        .from(driverAssignments)
+        .innerJoin(studentProfiles, eq(studentProfiles.id, driverAssignments.studentId))
+        .where(inArray(driverAssignments.tripId, tripIds));
+      for (const sr of studentRows) {
+        if (sr.studentUserId) targetIds.push(sr.studentUserId);
+      }
+    }
+
+    notifyUserIds(targetIds, {
+      type: 'sync:refresh',
+      reason,
+      timestamp: Date.now(),
+    });
+  } catch (err) {
+    console.warn('broadcastDriverTripsSync warning:', err);
+  }
+}
+
+async function broadcastAllDriversIncomingSync(reason: string) {
+  try {
+    const allDrivers = await db
+      .select({ userId: driverProfiles.userId })
+      .from(driverProfiles)
+      .where(or(eq(driverProfiles.status, 'approved'), eq(driverProfiles.status, 'active')));
+    notifyUserIds(
+      allDrivers.map((d) => d.userId),
+      { type: 'sync:refresh', reason, timestamp: Date.now() }
+    );
+  } catch (err) {
+    console.warn('broadcastAllDriversIncomingSync warning:', err);
+  }
+}
 
 app.use(express.json());
 
@@ -109,7 +215,9 @@ app.get('/api/routes/directions', async (req, res) => {
     res.json(route);
   } catch (err: any) {
     console.error('Route calculation error:', err);
-    res.status(400).json({ error: err.message || 'Failed to compute route directions' });
+    const msg = err.message || 'Road routing data is currently unavailable.';
+    const status = msg.includes('Pakistan') ? 400 : 503;
+    res.status(status).json({ error: msg, unavailable: status === 503 });
   }
 });
 
@@ -221,16 +329,30 @@ app.post('/api/auth/student/register', async (req, res) => {
       })
       .returning();
 
+    const hasProvidedLocation = Boolean(
+      homeAddress &&
+        typeof homeAddress === 'string' &&
+        homeAddress.trim() &&
+        latitude &&
+        longitude &&
+        Number(latitude) !== 0 &&
+        Number(longitude) !== 0
+    );
+
     const [newProfile] = await db
       .insert(studentProfiles)
       .values({
         userId: newUser.id,
         studentIdNumber: studentIdNumber.trim(),
         gender: gender || 'female',
-        homeAddress: homeAddress || 'University Hostel',
-        pickupArea: pickupArea || 'Islamabad',
-        latitude: latitude ? Number(latitude) : 33.6844,
-        longitude: longitude ? Number(longitude) : 73.0479,
+        homeAddress: hasProvidedLocation ? homeAddress.trim() : '',
+        pickupArea: pickupArea && typeof pickupArea === 'string' ? pickupArea.trim() : '',
+        latitude: hasProvidedLocation ? Number(latitude) : 0,
+        longitude: hasProvidedLocation ? Number(longitude) : 0,
+        isLocationConfirmed: hasProvidedLocation,
+        defaultDestinationAddress: '',
+        defaultDestinationLat: 0,
+        defaultDestinationLng: 0,
       })
       .returning();
 
@@ -419,15 +541,15 @@ app.post('/api/auth/driver/register', async (req, res) => {
       })
       .returning();
 
-    // Initialize location record
+    // Initialize driver location record without fake coordinates until driver shares live GPS
     await db.insert(driverLocations).values({
       driverId: newDriverProfile.id,
-      latitude: 33.6844,
-      longitude: 73.0479,
+      latitude: 0,
+      longitude: 0,
       heading: 0,
       speed: 0,
       isSharing: false,
-      lastAddress: 'Terminal Standby',
+      lastAddress: '',
     });
 
     const token = createToken({
@@ -542,7 +664,7 @@ app.post('/api/auth/driver/login', async (req, res) => {
 // STUDENT EXPERIENCE API
 // ==========================================
 
-// Student Dashboard: get student's ride requests, current schedule, and assigned driver with live tracking
+// Student Dashboard: get student's ride requests, current schedule, privacy-safe shared route, sequential ETA & status
 app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
@@ -558,13 +680,16 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
         .insert(studentProfiles)
         .values({
           userId: user.id,
-          studentIdNumber: `STD-${user.id.toString().padStart(4, '0')}`,
+          studentIdNumber: '',
           gender: 'female',
-          homeAddress: 'Sector F-10, Islamabad',
-          pickupArea: 'Islamabad',
-          latitude: 33.6844,
-          longitude: 73.0479,
+          homeAddress: '',
+          pickupArea: '',
+          latitude: 0,
+          longitude: 0,
           isLocationConfirmed: false,
+          defaultDestinationAddress: '',
+          defaultDestinationLat: 0,
+          defaultDestinationLng: 0,
         })
         .returning();
       studentRecord = [healed];
@@ -615,19 +740,49 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
         .where(eq(driverAssignments.scheduleId, currentSchedule.id));
 
       for (const item of assignments) {
-        let etaMinutes = 15;
-        let distanceKm = 3.5;
-        if (item.driverLocation && item.driverLocation.isSharing) {
-          distanceKm = Number(
-            calculateDistanceKm(
-              item.driverLocation.latitude,
-              item.driverLocation.longitude,
-              currentSchedule.pickupLat,
-              currentSchedule.pickupLng
-            ).toFixed(1)
-          );
-          etaMinutes = Math.max(3, Math.round((distanceKm / 25) * 60) + 2);
+        // Query all stop coordinates on this trip ONLY on the server to compute the continuous shared route
+        // and sequential ETA. Never expose other students' PII or addresses to the caller.
+        const allTripStops = await db
+          .select({
+            assignment: driverAssignments,
+            schedule: dailySchedules,
+          })
+          .from(driverAssignments)
+          .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
+          .where(eq(driverAssignments.tripId, item.trip.id))
+          .orderBy(driverAssignments.stopOrder);
+
+        const routeStops: StopRecordForRoute[] = allTripStops.map((s) => ({
+          assignmentId: s.assignment.id,
+          scheduleId: s.schedule.id,
+          studentId: s.assignment.studentId,
+          stopOrder: s.assignment.stopOrder,
+          assignmentStatus: s.assignment.status,
+          pickupTiming: s.schedule.pickupTiming,
+          pickupLat: s.schedule.pickupLat,
+          pickupLng: s.schedule.pickupLng,
+          destinationAddress: s.schedule.destinationAddress,
+          destinationLat: s.schedule.destinationLat,
+          destinationLng: s.schedule.destinationLng,
+        }));
+
+        const summary = await buildSharedTripRoute({
+          tripStatus: item.trip.status,
+          tripType: item.trip.tripType === 'dropoff' ? 'dropoff' : 'pickup',
+          stops: routeStops,
+          driverLocation: item.driverLocation,
+        });
+
+        // If driver location in DB is flagged sharing but stale, clear stale flag cleanly
+        if (item.driverLocation?.isSharing && !summary.isDriverLive) {
+          await db
+            .update(driverLocations)
+            .set({ isSharing: false, speed: 0, lastAddress: '' })
+            .where(eq(driverLocations.id, item.driverLocation.id));
         }
+
+        const evalForStudent = summary.stopEvaluations.get(item.assignment.id);
+        const isLive = summary.isDriverLive && item.driverLocation;
 
         const formattedTrip = {
           tripId: item.trip.id,
@@ -636,6 +791,14 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
           status: item.trip.status,
           stopOrder: item.assignment.stopOrder,
           assignmentStatus: item.assignment.status,
+          stopsAheadCount: evalForStudent?.stopsAheadCount ?? 0,
+          totalStops: evalForStudent?.totalStops ?? 1,
+          pickupStatusCode: evalForStudent?.pickupStatusCode ?? 'driver_assigned',
+          pickupStatusLabel: evalForStudent?.pickupStatusLabel ?? 'Driver assigned',
+          sharedRoutePoints: summary.sharedRoutePoints,
+          routeInfo: summary.routeInfo,
+          routeAvailable: summary.routeAvailable,
+          routeUnavailableReason: summary.routeUnavailableReason,
           driver: {
             id: item.driver.id,
             name: item.driverUser.fullName,
@@ -650,17 +813,19 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
                 capacity: item.vehicle.capacity,
               }
             : null,
-          liveTracking: item.driverLocation
+          // Strictly only expose live van coordinates when the driver is genuinely connected & actively sharing
+          liveTracking: isLive && item.driverLocation
             ? {
                 latitude: item.driverLocation.latitude,
                 longitude: item.driverLocation.longitude,
                 heading: item.driverLocation.heading,
                 speed: item.driverLocation.speed,
-                isSharing: item.driverLocation.isSharing,
+                isSharing: true,
                 lastAddress: item.driverLocation.lastAddress,
                 updatedAt: item.driverLocation.updatedAt,
-                etaMinutes,
-                distanceKm,
+                etaMinutes: evalForStudent?.etaMinutes ?? null,
+                distanceKm: evalForStudent?.distanceKm ?? null,
+                etaUnavailableReason: evalForStudent?.etaUnavailableReason ?? null,
               }
             : null,
         };
@@ -673,6 +838,22 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
       }
     }
 
+    const activeAssignment = assignedPickupTrip || assignedDropoffTrip;
+    const pickupStatusCode = currentSchedule
+      ? currentSchedule.status === 'cancelled'
+        ? 'cancelled'
+        : activeAssignment
+        ? activeAssignment.pickupStatusCode
+        : 'scheduled'
+      : null;
+    const pickupStatusLabel = currentSchedule
+      ? currentSchedule.status === 'cancelled'
+        ? 'Cancelled'
+        : activeAssignment
+        ? activeAssignment.pickupStatusLabel
+        : 'Scheduled (Awaiting Driver)'
+      : null;
+
     res.json({
       student,
       date: dateStr,
@@ -680,7 +861,8 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
       allRides: allStudentRides,
       assignedPickupTrip,
       assignedDropoffTrip,
-      universityCampus: UNIVERSITY_COORDS,
+      pickupStatusCode,
+      pickupStatusLabel,
     });
   } catch (err: any) {
     console.error('Student dashboard error:', err);
@@ -719,13 +901,16 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
         .insert(studentProfiles)
         .values({
           userId: user.id,
-          studentIdNumber: `STD-${user.id.toString().padStart(4, '0')}`,
+          studentIdNumber: '',
           gender: 'female',
-          homeAddress: (pickupAddress && typeof pickupAddress === 'string' && pickupAddress.trim()) || 'Sector F-10, Islamabad',
-          pickupArea: (pickupArea && typeof pickupArea === 'string' && pickupArea.trim()) || 'Islamabad',
-          latitude: pickupLat ? Number(pickupLat) : 33.6844,
-          longitude: pickupLng ? Number(pickupLng) : 73.0479,
+          homeAddress: '',
+          pickupArea: '',
+          latitude: 0,
+          longitude: 0,
           isLocationConfirmed: false,
+          defaultDestinationAddress: '',
+          defaultDestinationLat: 0,
+          defaultDestinationLng: 0,
         })
         .returning();
       studentRecord = [healed];
@@ -736,12 +921,12 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
 
     // Check if pickup location was provided in request or already saved in student profile
     const rawAddress = (pickupAddress && typeof pickupAddress === 'string') ? pickupAddress.trim() : '';
-    const rawLat = pickupLat !== undefined && pickupLat !== null && !isNaN(Number(pickupLat)) ? Number(pickupLat) : null;
-    const rawLng = pickupLng !== undefined && pickupLng !== null && !isNaN(Number(pickupLng)) ? Number(pickupLng) : null;
+    const rawLat = pickupLat !== undefined && pickupLat !== null && !isNaN(Number(pickupLat)) && Number(pickupLat) !== 0 ? Number(pickupLat) : null;
+    const rawLng = pickupLng !== undefined && pickupLng !== null && !isNaN(Number(pickupLng)) && Number(pickupLng) !== 0 ? Number(pickupLng) : null;
 
-    // Use provided or fallback to existing student profile location
-    const effectiveLat = rawLat !== null ? rawLat : (student.latitude || null);
-    const effectiveLng = rawLng !== null ? rawLng : (student.longitude || null);
+    // Use provided or saved non-zero student profile location
+    const effectiveLat = rawLat !== null ? rawLat : (student.latitude && student.latitude !== 0 ? student.latitude : null);
+    const effectiveLng = rawLng !== null ? rawLng : (student.longitude && student.longitude !== 0 ? student.longitude : null);
     const effectiveAddress = rawAddress || (student.homeAddress && student.homeAddress.trim()) || (effectiveLat !== null && effectiveLng !== null ? `Pickup Location (${effectiveLat.toFixed(5)}, ${effectiveLng.toFixed(5)})` : '');
 
     if (!effectiveAddress || effectiveLat === null || effectiveLng === null) {
@@ -752,13 +937,38 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
       return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
     }
 
+    const rawDestAddress =
+      (destinationAddress && typeof destinationAddress === 'string' && destinationAddress.trim()) ||
+      (student.defaultDestinationAddress && student.defaultDestinationAddress.trim()) ||
+      '';
+    const rawDestLat =
+      destinationLat !== undefined && destinationLat !== null && !isNaN(Number(destinationLat)) && Number(destinationLat) !== 0
+        ? Number(destinationLat)
+        : student.defaultDestinationLat && student.defaultDestinationLat !== 0
+        ? student.defaultDestinationLat
+        : null;
+    const rawDestLng =
+      destinationLng !== undefined && destinationLng !== null && !isNaN(Number(destinationLng)) && Number(destinationLng) !== 0
+        ? Number(destinationLng)
+        : student.defaultDestinationLng && student.defaultDestinationLng !== 0
+        ? student.defaultDestinationLng
+        : null;
+
+    if (!rawDestAddress || rawDestLat === null || rawDestLng === null) {
+      return res.status(400).json({ error: 'Please select destination location' });
+    }
+
+    if (!isLocationInPakistan(rawDestLat, rawDestLng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
+
     const pLat = effectiveLat;
     const pLng = effectiveLng;
     const pAddress = effectiveAddress;
-    const pArea = (pickupArea && typeof pickupArea === 'string' && pickupArea.trim()) || student.pickupArea || 'Islamabad';
-    const dAddress = destinationAddress || student.defaultDestinationAddress || 'Main University Campus Gate';
-    const dLat = Number(destinationLat) || student.defaultDestinationLat || UNIVERSITY_COORDS.lat;
-    const dLng = Number(destinationLng) || student.defaultDestinationLng || UNIVERSITY_COORDS.lng;
+    const pArea = (pickupArea && typeof pickupArea === 'string' && pickupArea.trim()) || student.pickupArea || '';
+    const dAddress = rawDestAddress;
+    const dLat = rawDestLat;
+    const dLng = rawDestLng;
     const isConfirmed = isLocationConfirmed !== undefined ? Boolean(isLocationConfirmed) : Boolean(student.isLocationConfirmed);
 
     // Check existing
@@ -842,15 +1052,11 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
         .where(eq(studentProfiles.id, student.id));
     }
 
-    // Run assignment for the target date so student is routed
-    try {
-      await runIntelligentAssignment(targetDate);
-    } catch (assignErr) {
-      console.warn('Assignment warning for date:', targetDate, assignErr);
-    }
+    // Notify drivers in real time that a ride request was submitted/updated
+    broadcastAllDriversIncomingSync('ride:requested').catch(() => {});
 
     res.json({
-      message: 'Ride scheduled successfully and van assigned.',
+      message: 'Ride request submitted successfully and is awaiting driver acceptance.',
       schedule: savedSchedule,
     });
   } catch (err: any) {
@@ -895,7 +1101,7 @@ app.delete('/api/student/ride/:id', authenticateUser, requireStudent, async (req
 app.post('/api/student/update-pickup-location', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const { address, area, latitude, longitude, scheduleDate } = req.body;
+    const { address, area, latitude, longitude, scheduleDate, saveAsDefault } = req.body;
 
     const numLat = typeof latitude === 'number' ? latitude : parseFloat(latitude);
     const numLng = typeof longitude === 'number' ? longitude : parseFloat(longitude);
@@ -918,13 +1124,16 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
         .insert(studentProfiles)
         .values({
           userId: user.id,
-          studentIdNumber: `STD-${user.id.toString().padStart(4, '0')}`,
+          studentIdNumber: '',
           gender: 'female',
           homeAddress: (address && typeof address === 'string' && address.trim()) || `Doorstep Pickup (${numLat.toFixed(5)}, ${numLng.toFixed(5)})`,
-          pickupArea: (area && typeof area === 'string' && area.trim()) || 'Islamabad',
+          pickupArea: (area && typeof area === 'string' && area.trim()) || '',
           latitude: numLat,
           longitude: numLng,
           isLocationConfirmed: true,
+          defaultDestinationAddress: '',
+          defaultDestinationLat: 0,
+          defaultDestinationLng: 0,
         })
         .returning();
       studentRecord = [healed];
@@ -932,22 +1141,25 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
 
     const student = studentRecord[0];
     const cleanAddress = (address && typeof address === 'string' && address.trim()) || student.homeAddress || `Doorstep Pickup (${numLat.toFixed(5)}, ${numLng.toFixed(5)})`;
-    const cleanArea = (area && typeof area === 'string' && area.trim()) || student.pickupArea || 'Selected Area';
+    const cleanArea = (area && typeof area === 'string' && area.trim()) || student.pickupArea || '';
 
-    // 1. Update the student's profile for long-term persistence (so future logins & requests always have this exact location)
-    await db
-      .update(studentProfiles)
-      .set({
-        homeAddress: cleanAddress,
-        pickupArea: cleanArea,
-        latitude: numLat,
-        longitude: numLng,
-        isLocationConfirmed: true,
-        updatedAt: new Date(),
-      })
-      .where(eq(studentProfiles.id, student.id));
+    // 1. Update the student's profile if saveAsDefault !== false (or if student has no saved pickup yet)
+    const shouldSaveProfile = saveAsDefault !== false || !student.latitude || student.latitude === 0;
+    if (shouldSaveProfile) {
+      await db
+        .update(studentProfiles)
+        .set({
+          homeAddress: cleanAddress,
+          pickupArea: cleanArea,
+          latitude: numLat,
+          longitude: numLng,
+          isLocationConfirmed: true,
+          updatedAt: new Date(),
+        })
+        .where(eq(studentProfiles.id, student.id));
+    }
 
-    // 2. Also update any active / scheduled daily_schedules for this student for today or upcoming dates
+    // 2. Also update any active / scheduled / accepted daily_schedules for this student
     const targetDate = scheduleDate || new Date().toISOString().split('T')[0];
     await db
       .update(dailySchedules)
@@ -965,28 +1177,22 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
           or(
             eq(dailySchedules.scheduleDate, targetDate),
             eq(dailySchedules.status, 'scheduled'),
-            eq(dailySchedules.status, 'pending')
+            eq(dailySchedules.status, 'pending'),
+            eq(dailySchedules.status, 'accepted')
           )
         )
       );
-
-    // Re-run intelligent route assignment so stops and driver manifestations recalculate if needed
-    try {
-      await runIntelligentAssignment(targetDate);
-    } catch (assignErr) {
-      console.warn('Assignment recalculation after location update:', assignErr);
-    }
 
     res.json({
       success: true,
       message: 'Exact pickup location confirmed and saved successfully.',
       student: {
         ...student,
-        homeAddress: cleanAddress,
-        pickupArea: cleanArea,
-        latitude: numLat,
-        longitude: numLng,
-        isLocationConfirmed: true,
+        homeAddress: shouldSaveProfile ? cleanAddress : student.homeAddress,
+        pickupArea: shouldSaveProfile ? cleanArea : student.pickupArea,
+        latitude: shouldSaveProfile ? numLat : student.latitude,
+        longitude: shouldSaveProfile ? numLng : student.longitude,
+        isLocationConfirmed: shouldSaveProfile ? true : student.isLocationConfirmed,
       },
       location: {
         address: cleanAddress,
@@ -1018,13 +1224,16 @@ app.post('/api/student/update-destination', authenticateUser, requireStudent, as
         .insert(studentProfiles)
         .values({
           userId: user.id,
-          studentIdNumber: `STD-${user.id.toString().padStart(4, '0')}`,
+          studentIdNumber: '',
           gender: 'female',
-          homeAddress: 'Sector F-10, Islamabad',
-          pickupArea: 'Islamabad',
-          latitude: 33.6844,
-          longitude: 73.0479,
+          homeAddress: '',
+          pickupArea: '',
+          latitude: 0,
+          longitude: 0,
           isLocationConfirmed: false,
+          defaultDestinationAddress: '',
+          defaultDestinationLat: 0,
+          defaultDestinationLng: 0,
         })
         .returning();
       studentRecord = [healed];
@@ -1032,9 +1241,16 @@ app.post('/api/student/update-destination', authenticateUser, requireStudent, as
 
     const student = studentRecord[0];
     const targetDate = scheduleDate || new Date().toISOString().split('T')[0];
-    const dLat = typeof destinationLat === 'number' ? destinationLat : parseFloat(destinationLat) || UNIVERSITY_COORDS.lat;
-    const dLng = typeof destinationLng === 'number' ? destinationLng : parseFloat(destinationLng) || UNIVERSITY_COORDS.lng;
-    const dAddress = (destinationAddress && typeof destinationAddress === 'string' && destinationAddress.trim()) || 'Main University Campus Gate';
+    const dLat = typeof destinationLat === 'number' ? destinationLat : parseFloat(destinationLat);
+    const dLng = typeof destinationLng === 'number' ? destinationLng : parseFloat(destinationLng);
+    const dAddress = (destinationAddress && typeof destinationAddress === 'string') ? destinationAddress.trim() : '';
+
+    if (!dAddress || isNaN(dLat) || isNaN(dLng) || dLat === 0 || dLng === 0) {
+      return res.status(400).json({ error: 'Valid destination address and coordinates are required.' });
+    }
+    if (!isLocationInPakistan(dLat, dLng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
 
     // 1. If saveAsDefault is true, persist to student profile
     if (saveAsDefault) {
@@ -1049,30 +1265,46 @@ app.post('/api/student/update-destination', authenticateUser, requireStudent, as
         .where(eq(studentProfiles.id, student.id));
     }
 
-    // 2. Update active schedule for this target date
-    await db
-      .update(dailySchedules)
-      .set({
-        destinationAddress: dAddress,
-        destinationLat: dLat,
-        destinationLng: dLng,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(dailySchedules.studentId, student.id),
-          eq(dailySchedules.scheduleDate, targetDate)
+    // 2. Update active schedule for this target date (only when updateSchedule !== false)
+    if (req.body.updateSchedule !== false) {
+      const updatedScheds = await db
+        .update(dailySchedules)
+        .set({
+          destinationAddress: dAddress,
+          destinationLat: dLat,
+          destinationLng: dLng,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(dailySchedules.studentId, student.id),
+            eq(dailySchedules.scheduleDate, targetDate)
+          )
         )
-      );
+        .returning();
+
+      if (updatedScheds.length > 0) {
+        const linkedAssignments = await db
+          .select({ tripId: driverAssignments.tripId })
+          .from(driverAssignments)
+          .where(eq(driverAssignments.scheduleId, updatedScheds[0].id));
+        for (const la of linkedAssignments) {
+          await broadcastTripSync(la.tripId, 'destination:updated');
+        }
+      }
+    }
 
     res.json({
       success: true,
-      message: 'Destination updated successfully.',
+      message: saveAsDefault
+        ? 'Regular university destination saved to your profile.'
+        : 'Booking destination updated for this ride.',
       destination: {
         address: dAddress,
         lat: dLat,
         lng: dLng,
       },
+      savedAsDefault: Boolean(saveAsDefault),
     });
   } catch (err: any) {
     console.error('Update destination error:', err);
@@ -1123,7 +1355,7 @@ app.put('/api/student/profile', authenticateUser, requireStudent, async (req: Au
 // DRIVER EXPERIENCE API
 // ==========================================
 
-// Driver Dashboard: availability, assigned trips, incoming ride requests, and vehicle info
+// Driver Dashboard: availability, assigned trips with shared continuous route & ETAs, incoming ride requests, and vehicle info
 app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
@@ -1145,6 +1377,15 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
     }
 
     const { driver, vehicle, location } = driverRecord[0];
+    const isDriverLive = isDriverLocationLiveAndFresh(location);
+
+    // Clear stale isSharing flag if driver stopped sending GPS > 5 minutes ago
+    if (location?.isSharing && !isDriverLive) {
+      await db
+        .update(driverLocations)
+        .set({ isSharing: false, speed: 0, lastAddress: '' })
+        .where(eq(driverLocations.id, location.id));
+    }
 
     // Fetch assigned trips for this driver
     const driverTrips = await db
@@ -1168,34 +1409,66 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
         .where(eq(driverAssignments.tripId, trip.id))
         .orderBy(driverAssignments.stopOrder);
 
+      const routeStops: StopRecordForRoute[] = stops.map((s) => ({
+        assignmentId: s.assignment.id,
+        scheduleId: s.schedule.id,
+        studentId: s.assignment.studentId,
+        stopOrder: s.assignment.stopOrder,
+        assignmentStatus: s.assignment.status,
+        pickupTiming: s.schedule.pickupTiming,
+        pickupLat: s.schedule.pickupLat,
+        pickupLng: s.schedule.pickupLng,
+        destinationAddress: s.schedule.destinationAddress,
+        destinationLat: s.schedule.destinationLat,
+        destinationLng: s.schedule.destinationLng,
+      }));
+
+      const summary = await buildSharedTripRoute({
+        tripStatus: trip.status,
+        tripType: trip.tripType === 'dropoff' ? 'dropoff' : 'pickup',
+        stops: routeStops,
+        driverLocation: isDriverLive ? location : null,
+      });
+
       tripsWithStudents.push({
         ...trip,
-        stops: stops.map((s) => ({
-          assignmentId: s.assignment.id,
-          stopOrder: s.assignment.stopOrder,
-          status: s.assignment.status,
-          student: {
-            id: s.student.id,
-            name: s.studentUser.fullName,
-            phone: s.studentUser.phone,
-            studentIdNumber: s.student.studentIdNumber,
-            gender: s.student.gender,
-            address: s.schedule.pickupAddress,
-            area: s.schedule.pickupArea,
-            destination: s.schedule.destinationAddress,
-            destinationLat: s.schedule.destinationLat,
-            destinationLng: s.schedule.destinationLng,
-            latitude: s.schedule.pickupLat,
-            longitude: s.schedule.pickupLng,
-            isLocationConfirmed: Boolean(s.schedule.isLocationConfirmed || s.student.isLocationConfirmed),
-            classStartTime: s.schedule.classStartTime || '8:00 AM',
-          },
-        })),
+        nextStopAssignmentId: summary.nextStopAssignmentId,
+        sharedRoutePoints: summary.sharedRoutePoints,
+        routeInfo: summary.routeInfo,
+        routeAvailable: summary.routeAvailable,
+        routeUnavailableReason: summary.routeUnavailableReason,
+        stops: stops.map((s) => {
+          const ev = summary.stopEvaluations.get(s.assignment.id);
+          return {
+            assignmentId: s.assignment.id,
+            scheduleId: s.schedule.id,
+            stopOrder: s.assignment.stopOrder,
+            status: s.assignment.status,
+            etaMinutes: ev?.etaMinutes ?? null,
+            distanceKm: ev?.distanceKm ?? null,
+            etaUnavailableReason: ev?.etaUnavailableReason ?? null,
+            student: {
+              id: s.student.id,
+              name: s.studentUser.fullName,
+              phone: s.studentUser.phone,
+              studentIdNumber: s.student.studentIdNumber,
+              gender: s.student.gender,
+              address: s.schedule.pickupAddress,
+              area: s.schedule.pickupArea,
+              destination: s.schedule.destinationAddress,
+              destinationLat: s.schedule.destinationLat,
+              destinationLng: s.schedule.destinationLng,
+              latitude: s.schedule.pickupLat,
+              longitude: s.schedule.pickupLng,
+              isLocationConfirmed: Boolean(s.schedule.isLocationConfirmed || s.student.isLocationConfirmed),
+              classStartTime: s.schedule.classStartTime || '8:00 AM',
+            },
+          };
+        }),
       });
     }
 
-    // Incoming student ride requests for this date
-    // (Students who requested transportation on this date)
+    // Incoming student ride requests for this date (ONLY pending/unaccepted genuine requests)
     const incomingRequests = await db
       .select({
         schedule: dailySchedules,
@@ -1205,39 +1478,71 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
       .from(dailySchedules)
       .innerJoin(studentProfiles, eq(studentProfiles.id, dailySchedules.studentId))
       .innerJoin(users, eq(users.id, studentProfiles.userId))
-      .where(eq(dailySchedules.scheduleDate, dateStr))
+      .where(
+        and(
+          eq(dailySchedules.scheduleDate, dateStr),
+          or(eq(dailySchedules.status, 'scheduled'), eq(dailySchedules.status, 'pending'))
+        )
+      )
       .orderBy(desc(dailySchedules.createdAt))
-      .limit(20);
+      .limit(50);
+
+    // Filter out any schedule that already has an accepted driver assignment
+    const incomingIds = incomingRequests.map((r) => r.schedule.id);
+    const acceptedScheduleIds = new Set<number>();
+    if (incomingIds.length > 0) {
+      const existingAccepted = await db
+        .select({ scheduleId: driverAssignments.scheduleId })
+        .from(driverAssignments)
+        .where(
+          and(
+            inArray(driverAssignments.scheduleId, incomingIds),
+            or(
+              eq(driverAssignments.status, 'accepted'),
+              eq(driverAssignments.status, 'approaching'),
+              eq(driverAssignments.status, 'picked_up'),
+              eq(driverAssignments.status, 'dropped')
+            )
+          )
+        );
+      existingAccepted.forEach((a) => acceptedScheduleIds.add(a.scheduleId));
+    }
+
+    const filteredIncoming = incomingRequests.filter((r) => !acceptedScheduleIds.has(r.schedule.id));
 
     res.json({
       driver,
       vehicle,
-      liveLocation: location,
+      liveLocation: location
+        ? {
+            ...location,
+            isSharing: isDriverLive,
+          }
+        : null,
       trips: tripsWithStudents,
-      incomingRequests: incomingRequests.map((r) => ({
+      incomingRequests: filteredIncoming.map((r) => ({
         scheduleId: r.schedule.id,
         date: r.schedule.scheduleDate,
         pickupTiming: r.schedule.pickupTiming,
         dropoffTiming: r.schedule.dropoffTiming,
-        classStartTime: r.schedule.classStartTime || '8:00 AM',
+        classStartTime: r.schedule.classStartTime || '',
         isScheduled: r.schedule.isScheduled ?? true,
         isLocationConfirmed: Boolean(r.schedule.isLocationConfirmed || r.student.isLocationConfirmed),
         pickupAddress: r.schedule.pickupAddress,
         pickupArea: r.schedule.pickupArea,
-        destinationAddress: r.schedule.destinationAddress || 'Main University Campus Gate',
-        destinationLat: r.schedule.destinationLat || UNIVERSITY_COORDS.lat,
-        destinationLng: r.schedule.destinationLng || UNIVERSITY_COORDS.lng,
+        destinationAddress: r.schedule.destinationAddress || '',
+        destinationLat: r.schedule.destinationLat || null,
+        destinationLng: r.schedule.destinationLng || null,
         studentName: r.studentUser.fullName,
         studentPhone: r.studentUser.phone,
         studentId: r.student.studentIdNumber,
         gender: r.student.gender,
         status: r.schedule.status,
-        pickupLat: r.schedule.pickupLat || r.student.latitude,
-        pickupLng: r.schedule.pickupLng || r.student.longitude,
-        latitude: r.schedule.pickupLat || r.student.latitude,
-        longitude: r.schedule.pickupLng || r.student.longitude,
+        pickupLat: r.schedule.pickupLat || r.student.latitude || null,
+        pickupLng: r.schedule.pickupLng || r.student.longitude || null,
+        latitude: r.schedule.pickupLat || r.student.latitude || null,
+        longitude: r.schedule.pickupLng || r.student.longitude || null,
       })),
-      universityCampus: UNIVERSITY_COORDS,
       date: dateStr,
     });
   } catch (err: any) {
@@ -1277,98 +1582,212 @@ app.post('/api/driver/toggle-availability', authenticateUser, requireDriver, asy
   }
 });
 
-// Accept a student ride request directly
+// Accept a complete student ride request (groups onto shared route for same class shift & optimizes stop order)
 app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const { scheduleId, tripType } = req.body;
+    const { scheduleId } = req.body;
+
+    if (!scheduleId) {
+      return res.status(400).json({ error: 'Ride schedule ID is required.' });
+    }
 
     const driverRecord = await db
-      .select({ driver: driverProfiles, vehicle: vehicles })
+      .select({ driver: driverProfiles, vehicle: vehicles, location: driverLocations })
       .from(driverProfiles)
       .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+      .leftJoin(driverLocations, eq(driverLocations.driverId, driverProfiles.id))
       .where(eq(driverProfiles.userId, user.id));
 
     if (driverRecord.length === 0) {
-      return res.status(404).json({ error: 'Driver not found' });
+      return res.status(404).json({ error: 'Driver profile not found.' });
     }
 
-    const { driver, vehicle } = driverRecord[0];
+    const { driver, vehicle, location: driverLoc } = driverRecord[0];
+    const maxCapacity = vehicle?.capacity || 14;
 
-    const schedule = await db
+    const scheduleRows = await db
       .select()
       .from(dailySchedules)
       .where(eq(dailySchedules.id, Number(scheduleId)));
 
-    if (schedule.length === 0) {
-      return res.status(404).json({ error: 'Ride request not found' });
+    if (scheduleRows.length === 0) {
+      return res.status(404).json({ error: 'Ride request not found.' });
     }
 
-    const sched = schedule[0];
-    const timing = tripType === 'dropoff' ? sched.dropoffTiming : sched.pickupTiming;
-    const type = tripType || 'pickup';
-
-    // Find or create trip for this driver at this timing
-    let trip = await db
-      .select()
-      .from(trips)
-      .where(
-        and(
-          eq(trips.driverId, driver.id),
-          eq(trips.tripDate, sched.scheduleDate),
-          eq(trips.tripType, type),
-          eq(trips.timing, timing)
-        )
-      );
-
-    let activeTripRecord = trip[0];
-    if (!activeTripRecord) {
-      const [newT] = await db
-        .insert(trips)
-        .values({
-          tripDate: sched.scheduleDate,
-          tripType: type,
-          timing,
-          driverId: driver.id,
-          vehicleId: vehicle?.id || null,
-          status: 'scheduled',
-        })
-        .returning();
-      activeTripRecord = newT;
+    const sched = scheduleRows[0];
+    if (sched.status === 'cancelled') {
+      return res.status(400).json({ error: 'This ride request was cancelled by the student.' });
     }
 
-    // Check if already assigned to avoid duplicates
-    const existingAssignment = await db
-      .select()
+    // Check if any driver already accepted this ride request
+    const existingAccepted = await db
+      .select({
+        assignment: driverAssignments,
+        trip: trips,
+      })
       .from(driverAssignments)
+      .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
       .where(
         and(
           eq(driverAssignments.scheduleId, sched.id),
-          eq(driverAssignments.tripId, activeTripRecord.id)
+          or(
+            eq(driverAssignments.status, 'accepted'),
+            eq(driverAssignments.status, 'approaching'),
+            eq(driverAssignments.status, 'picked_up'),
+            eq(driverAssignments.status, 'dropped')
+          )
         )
       );
 
-    if (existingAssignment.length > 0) {
-      return res.status(400).json({ error: 'This ride request is already accepted and assigned.' });
+    if (sched.status === 'accepted' || existingAccepted.length > 0) {
+      const acceptedBySameDriver = existingAccepted.some((item) => item.trip.driverId === driver.id);
+      return res.status(409).json({
+        error: acceptedBySameDriver
+          ? 'You have already accepted this ride request.'
+          : 'This ride request has already been accepted by another driver.',
+      });
     }
 
-    // Add assignment
-    await db.insert(driverAssignments).values({
-      tripId: activeTripRecord.id,
-      scheduleId: sched.id,
-      studentId: sched.studentId,
-      status: 'accepted',
-    });
+    // Clean up any stale unaccepted automated assignments for this schedule
+    await db.delete(driverAssignments).where(eq(driverAssignments.scheduleId, sched.id));
 
-    // Update schedule status to accepted
-    await db
+    // Group pickup legs by classStartTime (shared shift route) and dropoff legs by dropoffTiming
+    const assignLeg = async (tripType: 'pickup' | 'dropoff', timing: string) => {
+      const driverDayTrips = await db
+        .select()
+        .from(trips)
+        .where(
+          and(
+            eq(trips.driverId, driver.id),
+            eq(trips.tripDate, sched.scheduleDate),
+            eq(trips.tripType, tripType),
+            or(eq(trips.status, 'scheduled'), eq(trips.status, 'on_the_way'))
+          )
+        );
+
+      let tripRecord: typeof driverDayTrips[number] | undefined;
+
+      for (const candidateTrip of driverDayTrips) {
+        const stopsOnTrip = await db
+          .select({
+            assignment: driverAssignments,
+            schedule: dailySchedules,
+          })
+          .from(driverAssignments)
+          .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
+          .where(eq(driverAssignments.tripId, candidateTrip.id));
+
+        if (stopsOnTrip.length >= maxCapacity) continue;
+
+        if (tripType === 'pickup') {
+          const sameShift =
+            candidateTrip.timing === (sched.classStartTime || sched.pickupTiming) ||
+            candidateTrip.timing === timing ||
+            stopsOnTrip.some((st) => st.schedule.classStartTime === sched.classStartTime);
+          if (sameShift) {
+            tripRecord = candidateTrip;
+            break;
+          }
+        } else {
+          if (candidateTrip.timing === timing) {
+            tripRecord = candidateTrip;
+            break;
+          }
+        }
+      }
+
+      if (!tripRecord) {
+        const tripTimingLabel = tripType === 'pickup' ? (sched.classStartTime || timing) : timing;
+        const [newT] = await db
+          .insert(trips)
+          .values({
+            tripDate: sched.scheduleDate,
+            tripType,
+            timing: tripTimingLabel,
+            driverId: driver.id,
+            vehicleId: vehicle?.id || null,
+            status: 'scheduled',
+          })
+          .returning();
+        tripRecord = newT;
+      }
+
+      const [insertedAssignment] = await db
+        .insert(driverAssignments)
+        .values({
+          tripId: tripRecord.id,
+          scheduleId: sched.id,
+          studentId: sched.studentId,
+          stopOrder: 999,
+          status: 'accepted',
+        })
+        .returning();
+
+      // Re-optimize pickup/dropoff stop sequence across all students on this shared trip
+      const allTripStops = await db
+        .select({
+          assignment: driverAssignments,
+          schedule: dailySchedules,
+        })
+        .from(driverAssignments)
+        .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
+        .where(eq(driverAssignments.tripId, tripRecord.id));
+
+      const routeStops: StopRecordForRoute[] = allTripStops.map((s) => ({
+        assignmentId: s.assignment.id,
+        scheduleId: s.schedule.id,
+        studentId: s.assignment.studentId,
+        stopOrder: s.assignment.stopOrder,
+        assignmentStatus: s.assignment.status,
+        pickupTiming: s.schedule.pickupTiming,
+        pickupLat: s.schedule.pickupLat,
+        pickupLng: s.schedule.pickupLng,
+        destinationAddress: s.schedule.destinationAddress,
+        destinationLat: s.schedule.destinationLat,
+        destinationLng: s.schedule.destinationLng,
+      }));
+
+      const orderedStops = optimizeStopSequence(routeStops, tripType, driverLoc);
+      for (let i = 0; i < orderedStops.length; i++) {
+        await db
+          .update(driverAssignments)
+          .set({ stopOrder: i + 1 })
+          .where(eq(driverAssignments.id, orderedStops[i].assignmentId));
+      }
+
+      return { tripRecord, assignmentId: insertedAssignment.id };
+    };
+
+    const { tripRecord: pickupTrip } = await assignLeg('pickup', sched.pickupTiming);
+    const { tripRecord: dropoffTrip } = await assignLeg('dropoff', sched.dropoffTiming);
+
+    // Atomically mark schedule as accepted only if still unaccepted
+    const updatedSched = await db
       .update(dailySchedules)
-      .set({ status: 'accepted' })
-      .where(eq(dailySchedules.id, sched.id));
+      .set({ status: 'accepted', updatedAt: new Date() })
+      .where(
+        and(
+          eq(dailySchedules.id, sched.id),
+          or(eq(dailySchedules.status, 'scheduled'), eq(dailySchedules.status, 'pending'))
+        )
+      )
+      .returning();
+
+    if (updatedSched.length === 0) {
+      return res.status(409).json({
+        error: 'This ride request has already been accepted by another driver.',
+      });
+    }
+
+    await broadcastTripSync(pickupTrip.id, 'ride:accepted');
+    await broadcastTripSync(dropoffTrip.id, 'ride:accepted');
+    await broadcastAllDriversIncomingSync('ride:accepted');
 
     res.json({
-      message: `Ride accepted and added to your ${timing} ${type} trip.`,
-      trip: activeTripRecord,
+      message: `Ride accepted! Complete pickup (${sched.pickupTiming}) and drop-off (${sched.dropoffTiming}) assigned to your shared route.`,
+      trip: pickupTrip,
+      dropoffTrip,
     });
   } catch (err: any) {
     console.error('Accept ride error:', err);
@@ -1376,11 +1795,224 @@ app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req:
   }
 });
 
-// Toggle driver live GPS location sharing
+// Driver Start Trip (transitions scheduled -> on_the_way)
+app.post('/api/driver/trips/:tripId/start', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const tripId = Number(req.params.tripId);
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver profile not found.' });
+    }
+    const driver = driverRecord[0];
+
+    const tripRows = await db.select().from(trips).where(eq(trips.id, tripId));
+    if (tripRows.length === 0) {
+      return res.status(404).json({ error: 'Trip not found.' });
+    }
+    const trip = tripRows[0];
+
+    if (trip.driverId !== driver.id) {
+      return res.status(403).json({ error: 'You are not assigned to this trip.' });
+    }
+    if (trip.status === 'completed' || trip.status === 'cancelled') {
+      return res.status(409).json({ error: `Trip is already ${trip.status}.` });
+    }
+    if (trip.status === 'on_the_way') {
+      return res.status(409).json({ error: 'Trip is already in progress.' });
+    }
+
+    const [updated] = await db
+      .update(trips)
+      .set({ status: 'on_the_way', startedAt: new Date() })
+      .where(and(eq(trips.id, trip.id), eq(trips.status, 'scheduled')))
+      .returning();
+
+    if (!updated) {
+      return res.status(409).json({ error: 'Trip status changed concurrently. Please refresh.' });
+    }
+
+    await db
+      .update(driverLocations)
+      .set({ activeTripId: trip.id })
+      .where(eq(driverLocations.driverId, driver.id));
+
+    await broadcastTripSync(trip.id, 'trip:started');
+
+    res.json({ success: true, message: 'Route started! Assigned students can now track live progress.', trip: updated });
+  } catch (err: any) {
+    console.error('Start trip error:', err);
+    res.status(500).json({ error: 'Failed to start route.' });
+  }
+});
+
+// Driver Update Individual Stop Status (approaching -> picked_up -> dropped)
+app.post('/api/driver/assignments/:assignmentId/status', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const assignmentId = Number(req.params.assignmentId);
+    const { status } = req.body as { status?: string };
+
+    if (!status || !['approaching', 'picked_up', 'dropped'].includes(status)) {
+      return res.status(400).json({ error: 'Valid stop status (approaching, picked_up, dropped) is required.' });
+    }
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver profile not found.' });
+    }
+    const driver = driverRecord[0];
+
+    const rows = await db
+      .select({
+        assignment: driverAssignments,
+        trip: trips,
+      })
+      .from(driverAssignments)
+      .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+      .where(eq(driverAssignments.id, assignmentId));
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Stop assignment not found.' });
+    }
+
+    const { assignment, trip } = rows[0];
+    if (trip.driverId !== driver.id) {
+      return res.status(403).json({ error: 'You are not authorized to update stops for this trip.' });
+    }
+    if (trip.status === 'completed' || trip.status === 'cancelled') {
+      return res.status(409).json({ error: `Cannot update stop because trip is already ${trip.status}.` });
+    }
+    if (assignment.status === status) {
+      return res.status(409).json({ error: `Stop is already marked as ${status.replace('_', ' ')}.` });
+    }
+
+    // Validate sequential state transitions to prevent conflicting states
+    if (status === 'approaching' && (assignment.status === 'picked_up' || assignment.status === 'dropped')) {
+      return res.status(409).json({ error: 'Cannot mark as approaching after student has already been collected.' });
+    }
+    if (status === 'picked_up' && assignment.status === 'dropped') {
+      return res.status(409).json({ error: 'Student has already been dropped off.' });
+    }
+
+    // If marking approaching, clear any previous approaching stop on the same trip so only one stop is actively approaching
+    if (status === 'approaching') {
+      await db
+        .update(driverAssignments)
+        .set({ status: 'accepted' })
+        .where(and(eq(driverAssignments.tripId, trip.id), eq(driverAssignments.status, 'approaching')));
+    }
+
+    const [updatedAssignment] = await db
+      .update(driverAssignments)
+      .set({ status })
+      .where(and(eq(driverAssignments.id, assignment.id), eq(driverAssignments.status, assignment.status)))
+      .returning();
+
+    if (!updatedAssignment) {
+      return res.status(409).json({ error: 'Conflicting stop update detected. Please refresh.' });
+    }
+
+    // Ensure trip is marked on_the_way once driver starts updating stops
+    if (trip.status === 'scheduled') {
+      await db
+        .update(trips)
+        .set({ status: 'on_the_way', startedAt: trip.startedAt || new Date() })
+        .where(eq(trips.id, trip.id));
+    }
+
+    await broadcastTripSync(trip.id, `stop:${status}`);
+
+    res.json({
+      success: true,
+      message:
+        status === 'approaching'
+          ? 'Student notified that you are approaching their pickup.'
+          : status === 'picked_up'
+          ? 'Student marked as picked up. Route & ETAs updated.'
+          : 'Student marked as dropped off.',
+      assignment: updatedAssignment,
+    });
+  } catch (err: any) {
+    console.error('Update assignment status error:', err);
+    res.status(500).json({ error: 'Failed to update stop status.' });
+  }
+});
+
+// Driver Complete Trip
+app.post('/api/driver/trips/:tripId/complete', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const tripId = Number(req.params.tripId);
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver profile not found.' });
+    }
+    const driver = driverRecord[0];
+
+    const tripRows = await db.select().from(trips).where(eq(trips.id, tripId));
+    if (tripRows.length === 0) {
+      return res.status(404).json({ error: 'Trip not found.' });
+    }
+    const trip = tripRows[0];
+
+    if (trip.driverId !== driver.id) {
+      return res.status(403).json({ error: 'You are not assigned to this trip.' });
+    }
+    if (trip.status === 'completed') {
+      return res.status(409).json({ error: 'This trip is already completed.' });
+    }
+    if (trip.status === 'cancelled') {
+      return res.status(409).json({ error: 'Cannot complete a cancelled trip.' });
+    }
+
+    // Mark remaining non-cancelled stops on this trip as dropped
+    await db
+      .update(driverAssignments)
+      .set({ status: 'dropped' })
+      .where(
+        and(
+          eq(driverAssignments.tripId, trip.id),
+          or(
+            eq(driverAssignments.status, 'picked_up'),
+            eq(driverAssignments.status, 'approaching'),
+            eq(driverAssignments.status, 'accepted'),
+            eq(driverAssignments.status, 'assigned')
+          )
+        )
+      );
+
+    const [updated] = await db
+      .update(trips)
+      .set({ status: 'completed', completedAt: new Date() })
+      .where(eq(trips.id, trip.id))
+      .returning();
+
+    await broadcastTripSync(trip.id, 'trip:completed');
+
+    res.json({ success: true, message: 'Trip completed! All assigned students notified.', trip: updated });
+  } catch (err: any) {
+    console.error('Complete trip error:', err);
+    res.status(500).json({ error: 'Failed to complete trip.' });
+  }
+});
+
+// Toggle driver live GPS location sharing (uses real GPS coordinates only)
 app.post('/api/driver/toggle-tracking', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const { isSharing, activeTripId, latitude, longitude } = req.body;
+    const { isSharing, activeTripId, latitude, longitude, heading, speed } = req.body;
 
     const driverRecord = await db
       .select()
@@ -1398,6 +2030,29 @@ app.post('/api/driver/toggle-tracking', authenticateUser, requireDriver, async (
       .from(driverLocations)
       .where(eq(driverLocations.driverId, driver.id));
 
+    const hasIncomingCoords =
+      latitude !== undefined &&
+      longitude !== undefined &&
+      !isNaN(Number(latitude)) &&
+      !isNaN(Number(longitude)) &&
+      Number(latitude) !== 0 &&
+      Number(longitude) !== 0;
+
+    if (hasIncomingCoords && !isLocationInPakistan(Number(latitude), Number(longitude))) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
+
+    const existingValid =
+      existingLoc.length > 0 &&
+      existingLoc[0].latitude !== 0 &&
+      existingLoc[0].longitude !== 0;
+
+    if (Boolean(isSharing) && !hasIncomingCoords && !existingValid) {
+      return res.status(400).json({
+        error: 'Real device GPS coordinates are required to start live location sharing.',
+      });
+    }
+
     let updatedLocation;
 
     if (existingLoc.length > 0) {
@@ -1406,9 +2061,11 @@ app.post('/api/driver/toggle-tracking', authenticateUser, requireDriver, async (
         .set({
           isSharing: Boolean(isSharing),
           activeTripId: activeTripId || existingLoc[0].activeTripId,
-          latitude: latitude !== undefined ? Number(latitude) : existingLoc[0].latitude,
-          longitude: longitude !== undefined ? Number(longitude) : existingLoc[0].longitude,
-          speed: isSharing ? 32 : 0,
+          latitude: hasIncomingCoords ? Number(latitude) : existingLoc[0].latitude,
+          longitude: hasIncomingCoords ? Number(longitude) : existingLoc[0].longitude,
+          heading: heading !== undefined ? Number(heading) : existingLoc[0].heading,
+          speed: isSharing ? (speed !== undefined && speed !== null ? Number(speed) : 0) : 0,
+          lastAddress: Boolean(isSharing) ? 'Live GPS from driver device' : '',
           updatedAt: new Date(),
         })
         .where(eq(driverLocations.driverId, driver.id))
@@ -1421,23 +2078,27 @@ app.post('/api/driver/toggle-tracking', authenticateUser, requireDriver, async (
           driverId: driver.id,
           isSharing: Boolean(isSharing),
           activeTripId: activeTripId || null,
-          latitude: latitude !== undefined ? Number(latitude) : 33.6844,
-          longitude: longitude !== undefined ? Number(longitude) : 73.0479,
-          speed: isSharing ? 30 : 0,
+          latitude: hasIncomingCoords ? Number(latitude) : 0,
+          longitude: hasIncomingCoords ? Number(longitude) : 0,
+          heading: heading !== undefined ? Number(heading) : 0,
+          speed: isSharing ? (speed !== undefined && speed !== null ? Number(speed) : 0) : 0,
+          lastAddress: Boolean(isSharing) ? 'Live GPS from driver device' : '',
         })
         .returning();
       updatedLocation = loc;
     }
 
-    if (activeTripId) {
+    if (activeTripId && isSharing) {
       await db
         .update(trips)
         .set({
-          status: isSharing ? 'on_the_way' : 'scheduled',
-          startedAt: isSharing ? new Date() : undefined,
+          status: 'on_the_way',
+          startedAt: new Date(),
         })
-        .where(eq(trips.id, activeTripId));
+        .where(and(eq(trips.id, Number(activeTripId)), eq(trips.driverId, driver.id), eq(trips.status, 'scheduled')));
     }
+
+    await broadcastDriverTripsSync(driver.id, user.id, isSharing ? 'driver:gps_started' : 'driver:gps_stopped');
 
     res.json({
       message: isSharing ? 'Live GPS tracking started' : 'Live GPS tracking stopped',
@@ -1449,11 +2110,20 @@ app.post('/api/driver/toggle-tracking', authenticateUser, requireDriver, async (
   }
 });
 
-// Update driver GPS coordinates
+// Update driver GPS coordinates (real device GPS only)
 app.post('/api/driver/location', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const { latitude, longitude, heading, speed, lastAddress } = req.body;
+    const { latitude, longitude, heading, speed, lastAddress, isSharing } = req.body;
+
+    const numLat = Number(latitude);
+    const numLng = Number(longitude);
+    if (isNaN(numLat) || isNaN(numLng) || numLat === 0 || numLng === 0) {
+      return res.status(400).json({ error: 'Valid GPS coordinates are required.' });
+    }
+    if (!isLocationInPakistan(numLat, numLng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
 
     const driverRecord = await db
       .select()
@@ -1466,77 +2136,49 @@ app.post('/api/driver/location', authenticateUser, requireDriver, async (req: Au
 
     const driver = driverRecord[0];
 
-    const [updated] = await db
-      .update(driverLocations)
-      .set({
-        latitude: Number(latitude),
-        longitude: Number(longitude),
-        heading: heading !== undefined ? Number(heading) : undefined,
-        speed: speed !== undefined ? Number(speed) : undefined,
-        lastAddress: lastAddress || undefined,
-        updatedAt: new Date(),
-      })
-      .where(eq(driverLocations.driverId, driver.id))
-      .returning();
+    const existingLoc = await db
+      .select()
+      .from(driverLocations)
+      .where(eq(driverLocations.driverId, driver.id));
+
+    let updated;
+    if (existingLoc.length > 0) {
+      const [loc] = await db
+        .update(driverLocations)
+        .set({
+          latitude: numLat,
+          longitude: numLng,
+          heading: heading !== undefined && heading !== null ? Number(heading) : 0,
+          speed: speed !== undefined && speed !== null ? Number(speed) : 0,
+          isSharing: isSharing !== undefined ? Boolean(isSharing) : existingLoc[0].isSharing,
+          lastAddress: lastAddress || 'Live GPS from driver device',
+          updatedAt: new Date(),
+        })
+        .where(eq(driverLocations.driverId, driver.id))
+        .returning();
+      updated = loc;
+    } else {
+      const [loc] = await db
+        .insert(driverLocations)
+        .values({
+          driverId: driver.id,
+          latitude: numLat,
+          longitude: numLng,
+          heading: heading !== undefined && heading !== null ? Number(heading) : 0,
+          speed: speed !== undefined && speed !== null ? Number(speed) : 0,
+          isSharing: isSharing !== undefined ? Boolean(isSharing) : true,
+          lastAddress: lastAddress || 'Live GPS from driver device',
+        })
+        .returning();
+      updated = loc;
+    }
+
+    await broadcastDriverTripsSync(driver.id, user.id, 'driver:location');
 
     res.json({ success: true, location: updated });
   } catch (err: any) {
     console.error('Error updating driver location:', err);
     res.status(500).json({ error: 'Failed to update location' });
-  }
-});
-
-// Driver Simulation Step
-app.post('/api/driver/simulate-step', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
-  try {
-    const user = req.user!;
-    const { tripId } = req.body;
-
-    const driverRecord = await db
-      .select()
-      .from(driverProfiles)
-      .where(eq(driverProfiles.userId, user.id));
-
-    if (driverRecord.length === 0) {
-      return res.status(404).json({ error: 'Driver not found' });
-    }
-
-    const driver = driverRecord[0];
-
-    const currentLoc = await db
-      .select()
-      .from(driverLocations)
-      .where(eq(driverLocations.driverId, driver.id));
-
-    if (currentLoc.length === 0) {
-      return res.status(400).json({ error: 'Driver location record not found' });
-    }
-
-    const cur = currentLoc[0];
-    const targetLat = UNIVERSITY_COORDS.lat;
-    const targetLng = UNIVERSITY_COORDS.lng;
-
-    const newLat = cur.latitude + (targetLat - cur.latitude) * 0.15 + (Math.random() - 0.5) * 0.001;
-    const newLng = cur.longitude + (targetLng - cur.longitude) * 0.15 + (Math.random() - 0.5) * 0.001;
-
-    const [updated] = await db
-      .update(driverLocations)
-      .set({
-        latitude: newLat,
-        longitude: newLng,
-        isSharing: true,
-        speed: 35 + Math.round(Math.random() * 8),
-        heading: 90,
-        lastAddress: 'En route to student stop',
-        updatedAt: new Date(),
-      })
-      .where(eq(driverLocations.driverId, driver.id))
-      .returning();
-
-    res.json({ success: true, location: updated });
-  } catch (err: any) {
-    console.error('Simulation error:', err);
-    res.status(500).json({ error: 'Simulation failed' });
   }
 });
 
@@ -1874,27 +2516,30 @@ app.get('/api/admin/fleet-live', authenticateUser, requireAdmin, async (_req, re
       .innerJoin(users, eq(users.id, driverProfiles.userId))
       .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id));
 
-    const formattedDrivers = locs.map((l) => ({
-      driverId: l.driver.id,
-      name: l.driverUser.fullName,
-      phone: l.driver.phone,
-      latitude: l.location.latitude,
-      longitude: l.location.longitude,
-      heading: l.location.heading,
-      speed: l.location.speed,
-      isSharing: l.location.isSharing,
-      lastAddress: l.location.lastAddress,
-      updatedAt: l.location.updatedAt,
-      vehicle: l.vehicle
-        ? {
-            model: l.vehicle.model,
-            regNumber: l.vehicle.registrationNumber,
-            capacity: l.vehicle.capacity,
-          }
-        : null,
-    }));
+    const formattedDrivers = locs.map((l) => {
+      const isLive = isDriverLocationLiveAndFresh(l.location);
+      return {
+        driverId: l.driver.id,
+        name: l.driverUser.fullName,
+        phone: l.driver.phone,
+        latitude: isLive ? l.location.latitude : 0,
+        longitude: isLive ? l.location.longitude : 0,
+        heading: isLive ? l.location.heading : 0,
+        speed: isLive ? l.location.speed : 0,
+        isSharing: isLive,
+        lastAddress: isLive ? l.location.lastAddress : '',
+        updatedAt: l.location.updatedAt,
+        vehicle: l.vehicle
+          ? {
+              model: l.vehicle.model,
+              regNumber: l.vehicle.registrationNumber,
+              capacity: l.vehicle.capacity,
+            }
+          : null,
+      };
+    });
 
-    res.json({ drivers: formattedDrivers, campus: UNIVERSITY_COORDS });
+    res.json({ drivers: formattedDrivers });
   } catch (err: any) {
     console.error('Admin fleet-live error:', err);
     res.status(500).json({ error: 'Failed to fetch fleet live data' });
@@ -1960,21 +2605,26 @@ app.post('/api/admin/students', authenticateUser, requireAdmin, async (req, res)
         uid,
         email: email.toLowerCase().trim(),
         fullName: fullName.trim(),
-        phone: phone || '+92 300 0000000',
+        phone: phone?.trim() || '',
         role: 'student',
       })
       .returning();
 
+    const hasCoords = Boolean(latitude && longitude && Number(latitude) !== 0 && Number(longitude) !== 0);
     const [newProfile] = await db
       .insert(studentProfiles)
       .values({
         userId: newUser.id,
-        studentIdNumber: studentIdNumber || `STD-${newUser.id}`,
+        studentIdNumber: studentIdNumber?.trim() || '',
         gender: gender || 'female',
-        homeAddress: homeAddress || 'Doorstep Pickup, Islamabad',
-        pickupArea: pickupArea || 'Islamabad',
-        latitude: latitude ? Number(latitude) : 33.6844,
-        longitude: longitude ? Number(longitude) : 73.0479,
+        homeAddress: homeAddress?.trim() || '',
+        pickupArea: pickupArea?.trim() || '',
+        latitude: hasCoords ? Number(latitude) : 0,
+        longitude: hasCoords ? Number(longitude) : 0,
+        isLocationConfirmed: hasCoords,
+        defaultDestinationAddress: '',
+        defaultDestinationLat: 0,
+        defaultDestinationLng: 0,
       })
       .returning();
 
@@ -2001,7 +2651,7 @@ app.delete('/api/admin/students/:id', authenticateUser, requireAdmin, async (req
 });
 
 // ==========================================
-// VITE DEV / PRODUCTION MIDDLEWARE
+// VITE DEV / PRODUCTION MIDDLEWARE + WEBSOCKET SERVER
 // ==========================================
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
@@ -2018,8 +2668,98 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, () => {
-    console.log(`UniRide server running on port ${PORT}`);
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  wss.on('connection', async (ws, req) => {
+    try {
+      const urlObj = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
+      const token = urlObj.searchParams.get('token');
+      const uidParam = urlObj.searchParams.get('uid');
+
+      let resolvedUid: string | null = null;
+      if (token) {
+        const verified = verifyToken(token);
+        if (verified) {
+          resolvedUid = verified.uid;
+        }
+      }
+      if (!resolvedUid && uidParam) {
+        resolvedUid = uidParam;
+      }
+
+      if (!resolvedUid) {
+        ws.close(1008, 'Authentication required');
+        return;
+      }
+
+      const foundUsers = await db.select().from(users).where(eq(users.uid, resolvedUid));
+      if (foundUsers.length === 0) {
+        ws.close(1008, 'User not found');
+        return;
+      }
+
+      const authUser = foundUsers[0];
+      if (!wsClientsByUserId.has(authUser.id)) {
+        wsClientsByUserId.set(authUser.id, new Set());
+      }
+      wsClientsByUserId.get(authUser.id)!.add(ws);
+
+      // Cancel pending driver disconnect cleanup if driver reconnected
+      if (authUser.role === 'driver' && driverDisconnectTimers.has(authUser.id)) {
+        clearTimeout(driverDisconnectTimers.get(authUser.id)!);
+        driverDisconnectTimers.delete(authUser.id);
+      }
+
+      ws.send(JSON.stringify({ type: 'ws:connected', userId: authUser.id, role: authUser.role }));
+
+      ws.on('close', () => {
+        const set = wsClientsByUserId.get(authUser.id);
+        if (set) {
+          set.delete(ws);
+          if (set.size === 0) {
+            wsClientsByUserId.delete(authUser.id);
+            if (authUser.role === 'driver') {
+              // Grace period (10s) for browser refresh before turning off driver sharing
+              const t = setTimeout(async () => {
+                driverDisconnectTimers.delete(authUser.id);
+                if (!wsClientsByUserId.has(authUser.id)) {
+                  try {
+                    const dp = await db
+                      .select()
+                      .from(driverProfiles)
+                      .where(eq(driverProfiles.userId, authUser.id));
+                    if (dp[0]) {
+                      const locRows = await db
+                        .select()
+                        .from(driverLocations)
+                        .where(eq(driverLocations.driverId, dp[0].id));
+                      if (locRows[0]?.isSharing) {
+                        await db
+                          .update(driverLocations)
+                          .set({ isSharing: false, speed: 0, lastAddress: '' })
+                          .where(eq(driverLocations.driverId, dp[0].id));
+                        await broadcastDriverTripsSync(dp[0].id, authUser.id, 'driver:disconnected');
+                      }
+                    }
+                  } catch (err) {
+                    console.warn('Driver disconnect cleanup error:', err);
+                  }
+                }
+              }, 10_000);
+              driverDisconnectTimers.set(authUser.id, t);
+            }
+          }
+        }
+      });
+    } catch (err) {
+      console.warn('WebSocket connection error:', err);
+      ws.close(1011, 'Internal server error');
+    }
+  });
+
+  server.listen(PORT, () => {
+    console.log(`Rove server (HTTP + WebSocket /ws) running on port ${PORT}`);
   });
 }
 

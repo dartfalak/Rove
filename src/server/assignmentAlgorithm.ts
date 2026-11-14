@@ -83,12 +83,37 @@ export async function runIntelligentAssignment(dateStr: string) {
     };
   }
 
-  // Delete existing automated assignments and trips for this date to rebuild cleanly
+  // Delete only unaccepted automated trips/assignments for this date so manually accepted rides are never wiped
   const existingTrips = await db.select().from(trips).where(eq(trips.tripDate, dateStr));
   if (existingTrips.length > 0) {
-    const tripIds = existingTrips.map((t) => t.id);
-    await db.delete(driverAssignments).where(inArray(driverAssignments.tripId, tripIds));
-    await db.delete(trips).where(inArray(trips.id, tripIds));
+    const allTripIds = existingTrips.map((t) => t.id);
+
+    // Only keep trips that are already in progress/completed or contain accepted assignments
+    const acceptedTripDetails = await db
+      .select({
+        tripId: driverAssignments.tripId,
+        assignmentStatus: driverAssignments.status,
+      })
+      .from(driverAssignments)
+      .where(inArray(driverAssignments.tripId, allTripIds));
+
+    const protectedTripIds = new Set<number>();
+    for (const t of existingTrips) {
+      if (t.status === 'on_the_way' || t.status === 'completed') {
+        protectedTripIds.add(t.id);
+      }
+    }
+    for (const a of acceptedTripDetails) {
+      if (a.assignmentStatus === 'accepted' || a.assignmentStatus === 'picked_up' || a.assignmentStatus === 'dropped') {
+        protectedTripIds.add(a.tripId);
+      }
+    }
+
+    const deletableTripIds = allTripIds.filter((id) => !protectedTripIds.has(id));
+    if (deletableTripIds.length > 0) {
+      await db.delete(driverAssignments).where(inArray(driverAssignments.tripId, deletableTripIds));
+      await db.delete(trips).where(inArray(trips.id, deletableTripIds));
+    }
   }
 
   let totalTripsCreated = 0;
@@ -126,8 +151,13 @@ export async function runIntelligentAssignment(dateStr: string) {
 
       totalTripsCreated++;
 
-      // Sort cluster stops by route order (farthest to nearest to campus)
-      const sortedCluster = sortStopsForRoute(cluster, UNIVERSITY_COORDS, 'pickup');
+      const destCoords =
+        cluster[0]?.schedule.destinationLat && cluster[0]?.schedule.destinationLng
+          ? { lat: cluster[0].schedule.destinationLat, lng: cluster[0].schedule.destinationLng }
+          : UNIVERSITY_COORDS;
+
+      // Sort cluster stops by route order (farthest to nearest to destination)
+      const sortedCluster = sortStopsForRoute(cluster, destCoords, 'pickup');
 
       for (let sIdx = 0; sIdx < sortedCluster.length; sIdx++) {
         const item = sortedCluster[sIdx];
@@ -172,8 +202,13 @@ export async function runIntelligentAssignment(dateStr: string) {
 
       totalTripsCreated++;
 
-      // Sort cluster stops for dropoff (nearest to farthest from campus)
-      const sortedCluster = sortStopsForRoute(cluster, UNIVERSITY_COORDS, 'dropoff');
+      const destCoords =
+        cluster[0]?.schedule.destinationLat && cluster[0]?.schedule.destinationLng
+          ? { lat: cluster[0].schedule.destinationLat, lng: cluster[0].schedule.destinationLng }
+          : UNIVERSITY_COORDS;
+
+      // Sort cluster stops for dropoff (nearest to farthest from destination)
+      const sortedCluster = sortStopsForRoute(cluster, destCoords, 'dropoff');
 
       for (let sIdx = 0; sIdx < sortedCluster.length; sIdx++) {
         const item = sortedCluster[sIdx];

@@ -351,7 +351,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           lng: d.location.longitude,
           type: 'driver',
           title: `Driver ${d.name}`,
-          subtitle: `Campus Shuttle Van • ${d.location.speed || 0} km/h`,
+          subtitle: `${d.vehicle?.model?.trim() || 'Vehicle not provided'} • ${d.location.speed || 0} km/h`,
           badge: d.location.isSharing ? 'Live on Road' : 'Standby',
           isSharing: d.location.isSharing,
           heading: d.location.heading,
@@ -633,11 +633,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                           </button>
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5">
-                          University Campus Van
+                          {t.vehicle?.model?.trim()
+                            ? `${t.vehicle.model}${t.vehicle.registrationNumber ? ` (${t.vehicle.registrationNumber})` : ''}`
+                            : 'Vehicle details not provided'}
                         </div>
                         <div className="text-[11px] text-emerald-700 font-semibold mt-1 flex items-center gap-1">
                           <Users className="w-3 h-3" />
-                          {t.stops?.length || 0} Students Assigned / {t.vehicle?.capacity || 14} Max Seats
+                          {t.stops?.length || 0} Students Assigned{t.vehicle?.capacity ? ` / ${t.vehicle.capacity} Max Seats` : ''}
                         </div>
                       </div>
 
@@ -740,7 +742,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   </div>
 
                   <p className="text-xs text-slate-500 mt-1">
-                    Campus Shuttle Van
+                    {d.vehicle?.model?.trim() || 'Vehicle details not provided'}
                   </p>
 
                   <p className="text-xs text-slate-600 mt-2 flex items-center gap-1.5">
@@ -905,16 +907,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   {/* Vehicle Spec Card */}
                   <div className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-3 gap-2 text-center text-xs">
                     <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Service</span>
-                      <strong className="text-slate-800 block truncate">University Shuttle</strong>
+                      <span className="text-[10px] text-slate-400 block font-medium">Vehicle</span>
+                      <strong className="text-slate-800 block truncate">
+                        {d.vehicle?.model?.trim() || 'Not provided'}
+                      </strong>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Van Color</span>
-                      <strong className="text-slate-800 block">{d.vehicle?.color || 'White'}</strong>
+                      <span className="text-[10px] text-slate-400 block font-medium">Color</span>
+                      <strong className="text-slate-800 block truncate">
+                        {d.vehicle?.color?.trim() || 'Not provided'}
+                      </strong>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-400 block font-medium">Capacity</span>
-                      <strong className="text-emerald-700 font-bold block">{d.vehicle?.capacity || 14} Seats</strong>
+                      <span className="text-[10px] text-slate-400 block font-medium">Plate / Seats</span>
+                      <strong className="text-emerald-700 font-bold block truncate">
+                        {d.vehicle?.registrationNumber?.trim()
+                          ? `${d.vehicle.registrationNumber}${d.vehicle.capacity ? ` (${d.vehicle.capacity})` : ''}`
+                          : 'Not provided'}
+                      </strong>
                     </div>
                   </div>
 
@@ -1158,9 +1168,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                       </td>
                       <td className="p-3 text-slate-700">{d.phone || '—'}</td>
                       <td className="p-3">
-                        <div className="font-semibold text-slate-800">{d.vehicle?.model || 'University Van'}</div>
+                        <div className="font-semibold text-slate-800">
+                          {d.vehicle?.model?.trim() || 'Not provided'}
+                        </div>
                         <div className="text-[10px] text-slate-400 font-mono">
-                          {d.licenseNumber} • {d.vehicle?.registrationNumber || 'VAN-0000'}
+                          {d.licenseNumber} • {d.vehicle?.registrationNumber?.trim() || 'Plate not provided'}
                         </div>
                       </td>
                       <td className="p-3">
@@ -1300,7 +1312,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                 >
                   <span>{d.user.fullName}</span>
                   <span className="text-slate-500 font-medium">
-                    Shuttle Van ({d.vehicle?.capacity || 14} Seats)
+                    {d.vehicle?.model?.trim()
+                      ? `${d.vehicle.model}${d.vehicle.capacity ? ` (${d.vehicle.capacity} Seats)` : ''}`
+                      : 'Vehicle not provided'}
                   </span>
                 </button>
               ))}

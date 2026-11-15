@@ -16,7 +16,7 @@ import {
   users,
   vehicles,
 } from './src/db/schema.ts';
-import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import {
   authenticateUser,
   AuthRequest,
@@ -526,20 +526,26 @@ app.post('/api/auth/driver/register', async (req, res) => {
       })
       .returning();
 
-    const generatedRegNumber = registrationNumber
-      ? registrationNumber.toUpperCase().trim()
-      : `VAN-${Math.floor(1000 + Math.random() * 9000)}`;
+    const cleanRegNumber =
+      typeof registrationNumber === 'string' ? registrationNumber.toUpperCase().trim() : '';
+    const cleanModel = typeof vehicleModel === 'string' ? vehicleModel.trim() : '';
+    const cleanColor = typeof vehicleColor === 'string' ? vehicleColor.trim() : '';
+    const cleanCapacity = Number(vehicleCapacity);
 
-    const [newVehicle] = await db
-      .insert(vehicles)
-      .values({
-        driverId: newDriverProfile.id,
-        registrationNumber: generatedRegNumber,
-        model: vehicleModel || 'University Van',
-        color: vehicleColor || 'White',
-        capacity: Number(vehicleCapacity) || 14,
-      })
-      .returning();
+    let newVehicle = null;
+    if (cleanRegNumber) {
+      const [insertedVehicle] = await db
+        .insert(vehicles)
+        .values({
+          driverId: newDriverProfile.id,
+          registrationNumber: cleanRegNumber,
+          model: cleanModel,
+          color: cleanColor,
+          capacity: !isNaN(cleanCapacity) && cleanCapacity > 0 ? cleanCapacity : 14,
+        })
+        .returning();
+      newVehicle = insertedVehicle;
+    }
 
     // Initialize driver location record without fake coordinates until driver shares live GPS
     await db.insert(driverLocations).values({
@@ -560,7 +566,9 @@ app.post('/api/auth/driver/register', async (req, res) => {
     });
 
     res.json({
-      message: 'Driver account and vehicle registered successfully.',
+      message: newVehicle
+        ? 'Driver account and vehicle registered successfully.'
+        : 'Driver account registered successfully.',
       token,
       user: {
         id: newUser.id,
@@ -735,7 +743,7 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
         .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
         .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
         .innerJoin(users, eq(users.id, driverProfiles.userId))
-        .leftJoin(vehicles, eq(vehicles.id, trips.vehicleId))
+        .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
         .leftJoin(driverLocations, eq(driverLocations.driverId, driverProfiles.id))
         .where(eq(driverAssignments.scheduleId, currentSchedule.id));
 
@@ -766,15 +774,22 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
           destinationLng: s.schedule.destinationLng,
         }));
 
+        const effectiveDriverLocation =
+          item.trip.tripType === 'dropoff' &&
+          item.trip.status === 'scheduled' &&
+          item.driverLocation?.activeTripId !== item.trip.id
+            ? null
+            : item.driverLocation;
+
         const summary = await buildSharedTripRoute({
           tripStatus: item.trip.status,
           tripType: item.trip.tripType === 'dropoff' ? 'dropoff' : 'pickup',
           stops: routeStops,
-          driverLocation: item.driverLocation,
+          driverLocation: effectiveDriverLocation,
         });
 
-        // If driver location in DB is flagged sharing but stale, clear stale flag cleanly
-        if (item.driverLocation?.isSharing && !summary.isDriverLive) {
+        // If driver location in DB is flagged sharing but genuinely stale (>5 min), clear stale flag cleanly
+        if (item.driverLocation?.isSharing && !isDriverLocationLiveAndFresh(item.driverLocation)) {
           await db
             .update(driverLocations)
             .set({ isSharing: false, speed: 0, lastAddress: '' })
@@ -794,7 +809,8 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
           stopsAheadCount: evalForStudent?.stopsAheadCount ?? 0,
           totalStops: evalForStudent?.totalStops ?? 1,
           pickupStatusCode: evalForStudent?.pickupStatusCode ?? 'driver_assigned',
-          pickupStatusLabel: evalForStudent?.pickupStatusLabel ?? 'Driver assigned',
+          pickupStatusLabel: evalForStudent?.pickupStatusLabel ?? 'Driver Assigned',
+          scheduledPickupTime: currentSchedule.pickupTiming,
           sharedRoutePoints: summary.sharedRoutePoints,
           routeInfo: summary.routeInfo,
           routeAvailable: summary.routeAvailable,
@@ -838,7 +854,12 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
       }
     }
 
-    const activeAssignment = assignedPickupTrip || assignedDropoffTrip;
+    const activeAssignment =
+      (assignedPickupTrip && assignedPickupTrip.status === 'on_the_way' ? assignedPickupTrip : null) ||
+      (assignedDropoffTrip && assignedDropoffTrip.status === 'on_the_way' ? assignedDropoffTrip : null) ||
+      (assignedPickupTrip && assignedPickupTrip.status !== 'completed' ? assignedPickupTrip : null) ||
+      assignedPickupTrip ||
+      assignedDropoffTrip;
     const pickupStatusCode = currentSchedule
       ? currentSchedule.status === 'cancelled'
         ? 'cancelled'
@@ -1423,11 +1444,18 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
         destinationLng: s.schedule.destinationLng,
       }));
 
+      const effectiveDriverLocForTrip =
+        !isDriverLive
+          ? null
+          : trip.tripType === 'dropoff' && trip.status === 'scheduled' && location?.activeTripId !== trip.id
+          ? null
+          : location;
+
       const summary = await buildSharedTripRoute({
         tripStatus: trip.status,
         tripType: trip.tripType === 'dropoff' ? 'dropoff' : 'pickup',
         stops: routeStops,
-        driverLocation: isDriverLive ? location : null,
+        driverLocation: effectiveDriverLocForTrip,
       });
 
       tripsWithStudents.push({
@@ -1462,6 +1490,8 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
               longitude: s.schedule.pickupLng,
               isLocationConfirmed: Boolean(s.schedule.isLocationConfirmed || s.student.isLocationConfirmed),
               classStartTime: s.schedule.classStartTime || '8:00 AM',
+              pickupTiming: s.schedule.pickupTiming,
+              dropoffTiming: s.schedule.dropoffTiming,
             },
           };
         }),
@@ -1500,6 +1530,7 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
             or(
               eq(driverAssignments.status, 'accepted'),
               eq(driverAssignments.status, 'approaching'),
+              eq(driverAssignments.status, 'arrived'),
               eq(driverAssignments.status, 'picked_up'),
               eq(driverAssignments.status, 'dropped')
             )
@@ -1582,6 +1613,132 @@ app.post('/api/driver/toggle-availability', authenticateUser, requireDriver, asy
   }
 });
 
+// Save or Update Authenticated Driver's Genuine Vehicle Details
+app.put('/api/driver/vehicle', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const { model, registrationNumber, color, capacity } = req.body;
+
+    const cleanReg = typeof registrationNumber === 'string' ? registrationNumber.toUpperCase().trim() : '';
+    const cleanModel = typeof model === 'string' ? model.trim() : '';
+    const cleanColor = typeof color === 'string' ? color.trim() : '';
+    const cleanCapacity = Number(capacity);
+
+    if (!cleanReg) {
+      return res.status(400).json({ error: 'Vehicle registration / plate number is required.' });
+    }
+    if (!cleanModel) {
+      return res.status(400).json({ error: 'Vehicle model is required.' });
+    }
+    if (isNaN(cleanCapacity) || cleanCapacity < 1 || cleanCapacity > 60) {
+      return res.status(400).json({ error: 'Vehicle capacity must be between 1 and 60 seats.' });
+    }
+
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver profile not found.' });
+    }
+    const driver = driverRecord[0];
+
+    // Enforce unique plate across different drivers
+    const regCollision = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.registrationNumber, cleanReg));
+
+    if (regCollision.length > 0 && regCollision[0].driverId !== driver.id) {
+      return res.status(409).json({ error: `Registration number "${cleanReg}" is already assigned to another vehicle.` });
+    }
+
+    const existingForDriver = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.driverId, driver.id));
+
+    let savedVehicle;
+    if (existingForDriver.length > 0) {
+      const [updated] = await db
+        .update(vehicles)
+        .set({
+          registrationNumber: cleanReg,
+          model: cleanModel,
+          color: cleanColor,
+          capacity: cleanCapacity,
+        })
+        .where(eq(vehicles.id, existingForDriver[0].id))
+        .returning();
+      savedVehicle = updated;
+    } else {
+      const [inserted] = await db
+        .insert(vehicles)
+        .values({
+          driverId: driver.id,
+          registrationNumber: cleanReg,
+          model: cleanModel,
+          color: cleanColor,
+          capacity: cleanCapacity,
+        })
+        .returning();
+      savedVehicle = inserted;
+    }
+
+    // Link driver's upcoming/active trips to this verified vehicle record
+    await db
+      .update(trips)
+      .set({ vehicleId: savedVehicle.id })
+      .where(and(eq(trips.driverId, driver.id), or(eq(trips.status, 'scheduled'), eq(trips.status, 'on_the_way'))));
+
+    await broadcastDriverTripsSync(driver.id, user.id, 'driver:vehicle_updated');
+
+    res.json({
+      success: true,
+      message: 'Vehicle details saved successfully.',
+      vehicle: savedVehicle,
+    });
+  } catch (err: any) {
+    console.error('Update driver vehicle error:', err);
+    res.status(500).json({ error: 'Failed to save vehicle details.' });
+  }
+});
+
+// Clear Authenticated Driver's Vehicle Details
+app.delete('/api/driver/vehicle', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    const driverRecord = await db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id));
+
+    if (driverRecord.length === 0) {
+      return res.status(404).json({ error: 'Driver profile not found.' });
+    }
+    const driver = driverRecord[0];
+
+    const existingForDriver = await db
+      .select()
+      .from(vehicles)
+      .where(eq(vehicles.driverId, driver.id));
+
+    if (existingForDriver.length > 0) {
+      const vIds = existingForDriver.map((v) => v.id);
+      await db.update(trips).set({ vehicleId: null }).where(inArray(trips.vehicleId, vIds));
+      await db.delete(vehicles).where(eq(vehicles.driverId, driver.id));
+    }
+
+    await broadcastDriverTripsSync(driver.id, user.id, 'driver:vehicle_updated');
+
+    res.json({ success: true, message: 'Vehicle details cleared.' });
+  } catch (err: any) {
+    console.error('Delete driver vehicle error:', err);
+    res.status(500).json({ error: 'Failed to clear vehicle details.' });
+  }
+});
+
 // Accept a complete student ride request (groups onto shared route for same class shift & optimizes stop order)
 app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
@@ -1634,6 +1791,7 @@ app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req:
           or(
             eq(driverAssignments.status, 'accepted'),
             eq(driverAssignments.status, 'approaching'),
+            eq(driverAssignments.status, 'arrived'),
             eq(driverAssignments.status, 'picked_up'),
             eq(driverAssignments.status, 'dropped')
           )
@@ -1857,8 +2015,8 @@ app.post('/api/driver/assignments/:assignmentId/status', authenticateUser, requi
     const assignmentId = Number(req.params.assignmentId);
     const { status } = req.body as { status?: string };
 
-    if (!status || !['approaching', 'picked_up', 'dropped'].includes(status)) {
-      return res.status(400).json({ error: 'Valid stop status (approaching, picked_up, dropped) is required.' });
+    if (!status || !['approaching', 'arrived', 'picked_up', 'dropped'].includes(status)) {
+      return res.status(400).json({ error: 'Valid stop status (approaching, arrived, picked_up, dropped) is required.' });
     }
 
     const driverRecord = await db
@@ -1895,19 +2053,25 @@ app.post('/api/driver/assignments/:assignmentId/status', authenticateUser, requi
     }
 
     // Validate sequential state transitions to prevent conflicting states
-    if (status === 'approaching' && (assignment.status === 'picked_up' || assignment.status === 'dropped')) {
-      return res.status(409).json({ error: 'Cannot mark as approaching after student has already been collected.' });
+    if ((status === 'approaching' || status === 'arrived') && (assignment.status === 'picked_up' || assignment.status === 'dropped')) {
+      return res.status(409).json({ error: 'Cannot mark as approaching or arrived after student has already been collected.' });
     }
     if (status === 'picked_up' && assignment.status === 'dropped') {
       return res.status(409).json({ error: 'Student has already been dropped off.' });
     }
 
-    // If marking approaching, clear any previous approaching stop on the same trip so only one stop is actively approaching
-    if (status === 'approaching') {
+    // Ensure only one stop on this trip is actively approaching/arrived at a time
+    if (status === 'approaching' || status === 'arrived') {
       await db
         .update(driverAssignments)
         .set({ status: 'accepted' })
-        .where(and(eq(driverAssignments.tripId, trip.id), eq(driverAssignments.status, 'approaching')));
+        .where(
+          and(
+            eq(driverAssignments.tripId, trip.id),
+            ne(driverAssignments.id, assignment.id),
+            or(eq(driverAssignments.status, 'approaching'), eq(driverAssignments.status, 'arrived'))
+          )
+        );
     }
 
     const [updatedAssignment] = await db
@@ -1935,6 +2099,8 @@ app.post('/api/driver/assignments/:assignmentId/status', authenticateUser, requi
       message:
         status === 'approaching'
           ? 'Student notified that you are approaching their pickup.'
+          : status === 'arrived'
+          ? 'Student notified that you have arrived at their pickup.'
           : status === 'picked_up'
           ? 'Student marked as picked up. Route & ETAs updated.'
           : 'Student marked as dropped off.',
@@ -1986,6 +2152,7 @@ app.post('/api/driver/trips/:tripId/complete', authenticateUser, requireDriver, 
           eq(driverAssignments.tripId, trip.id),
           or(
             eq(driverAssignments.status, 'picked_up'),
+            eq(driverAssignments.status, 'arrived'),
             eq(driverAssignments.status, 'approaching'),
             eq(driverAssignments.status, 'accepted'),
             eq(driverAssignments.status, 'assigned')
@@ -2440,7 +2607,7 @@ app.get('/api/admin/trips', authenticateUser, requireAdmin, async (req, res) => 
       .from(trips)
       .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
       .innerJoin(users, eq(users.id, driverProfiles.userId))
-      .leftJoin(vehicles, eq(vehicles.id, trips.vehicleId))
+      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
       .where(eq(trips.tripDate, dateStr));
 
     const tripIds = tripList.map((t) => t.trip.id);

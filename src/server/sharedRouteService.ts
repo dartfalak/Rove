@@ -12,6 +12,7 @@ export type PickupStatusCode =
   | 'picking_up_other'
   | 'driver_approaching'
   | 'approaching_pickup'
+  | 'arrived_at_pickup'
   | 'picked_up'
   | 'ride_in_progress'
   | 'completed'
@@ -117,19 +118,15 @@ export function optimizeStopSequence<T extends StopRecordForRoute>(
   const hasLiveStart = isDriverLocationLiveAndFresh(driverLoc);
 
   if (tripType === 'pickup') {
-    // Use greedy nearest-neighbor starting from driver live GPS (or farthest stop from destination)
-    // while prioritizing earlier scheduled pickup timings.
     const unvisited = [...remaining];
     const ordered: T[] = [];
 
-    // Find primary reference destination
     const refDest = remaining.find((s) => s.destinationLat !== 0 && s.destinationLng !== 0);
     let currentPos = hasLiveStart
       ? { lat: driverLoc!.latitude, lng: driverLoc!.longitude }
       : null;
 
     while (unvisited.length > 0) {
-      // Only consider stops whose pickupTiming is within 25 mins of the earliest remaining timing
       const minTiming = Math.min(...unvisited.map((u) => parseTimeToMinutes(u.pickupTiming || '8:00 AM')));
       const eligible = unvisited.filter(
         (u) => parseTimeToMinutes(u.pickupTiming || '8:00 AM') <= minTiming + 25
@@ -148,7 +145,6 @@ export function optimizeStopSequence<T extends StopRecordForRoute>(
           }
         }
       } else if (refDest) {
-        // Without live start point, collect farthest from university first heading inward toward campus
         let maxDist = -1;
         for (const cand of eligible) {
           if (cand.pickupLat && cand.pickupLng) {
@@ -171,7 +167,6 @@ export function optimizeStopSequence<T extends StopRecordForRoute>(
 
     return [...completed, ...ordered];
   } else {
-    // Dropoff: nearest student to campus destination dropped first
     const refDest = remaining.find((s) => s.destinationLat !== 0 && s.destinationLng !== 0);
     const ordered = [...remaining].sort((a, b) => {
       const originLat = hasLiveStart ? driverLoc!.latitude : refDest?.destinationLat || 0;
@@ -244,7 +239,6 @@ export async function buildSharedTripRoute(params: {
       waypoints.push(dest);
     }
   } else {
-    // Dropoff trip: from driver (or campus origin) -> remaining dropoff stops
     if (!isDriverLive && uniqueDestinations.length > 0) {
       waypoints.push(uniqueDestinations[0]);
     }
@@ -280,6 +274,12 @@ export async function buildSharedTripRoute(params: {
     const remainingIdx = remainingStops.findIndex((r) => r.assignmentId === s.assignmentId);
     const stopsAheadCount = remainingIdx >= 0 ? remainingIdx : 0;
 
+    // Direct GPS distance from live driver to this student's pickup spot (in km)
+    const directDistanceToStopKm =
+      isDriverLive && driverLocation && s.pickupLat && s.pickupLng
+        ? calculateDistanceKm(driverLocation.latitude, driverLocation.longitude, s.pickupLat, s.pickupLng)
+        : null;
+
     let etaMinutes: number | null = null;
     let distanceKm: number | null = null;
     let etaUnavailableReason: string | null = null;
@@ -293,7 +293,6 @@ export async function buildSharedTripRoute(params: {
       } else if (!routeResult) {
         etaUnavailableReason = routeUnavailableReason || 'Routing data unavailable';
       } else if (driverWaypointIdx !== null) {
-        // Destination waypoints start after remaining pickup stops
         const destStartWpIdx = driverWaypointIdx + 1 + remainingStops.length;
         const targetDestIdx = waypoints.findIndex(
           (w, idx) =>
@@ -334,7 +333,6 @@ export async function buildSharedTripRoute(params: {
               totalMin += leg.durationMinutes;
             }
           }
-          // Add boarding dwell time for stops ahead of this student
           totalMin += stopsAheadCount * BOARDING_BUFFER_MINS_PER_STOP;
           distanceKm = Number(totalDist.toFixed(1));
           etaMinutes = Math.max(1, Math.round(totalMin));
@@ -349,8 +347,8 @@ export async function buildSharedTripRoute(params: {
       assignmentStatus: s.assignmentStatus,
       isDriverLive,
       stopsAheadCount,
-      etaMinutes,
-      distanceKm,
+      remainingStopsCount: remainingStops.length,
+      directDistanceToStopKm,
     });
 
     stopEvaluations.set(s.assignmentId, {
@@ -387,15 +385,24 @@ export async function buildSharedTripRoute(params: {
   };
 }
 
+const ARRIVAL_PROXIMITY_KM = 0.15; // 150 meters
+
 function deriveStudentPickupStatus(input: {
   tripStatus: string;
   assignmentStatus: string;
   isDriverLive: boolean;
   stopsAheadCount: number;
-  etaMinutes: number | null;
-  distanceKm: number | null;
+  remainingStopsCount: number;
+  directDistanceToStopKm: number | null;
 }): { code: PickupStatusCode; label: string } {
-  const { tripStatus, assignmentStatus, isDriverLive, stopsAheadCount, etaMinutes, distanceKm } = input;
+  const {
+    tripStatus,
+    assignmentStatus,
+    isDriverLive,
+    stopsAheadCount,
+    remainingStopsCount,
+    directDistanceToStopKm,
+  } = input;
 
   if (tripStatus === 'cancelled' || assignmentStatus === 'cancelled') {
     return { code: 'cancelled', label: 'Cancelled' };
@@ -404,28 +411,33 @@ function deriveStudentPickupStatus(input: {
     return { code: 'completed', label: 'Completed' };
   }
   if (assignmentStatus === 'picked_up') {
-    if (tripStatus === 'on_the_way' || isDriverLive) {
-      return { code: 'ride_in_progress', label: 'Picked up • Ride in progress' };
+    // Transition from "Picked Up" to "Ride in Progress" once the van moves away from the pickup spot
+    // or all pickups are finished and the van is actively travelling to the destination.
+    const movedAwayFromPickup =
+      isDriverLive && directDistanceToStopKm !== null && directDistanceToStopKm > ARRIVAL_PROXIMITY_KM;
+    if (movedAwayFromPickup || (remainingStopsCount === 0 && isDriverLive && tripStatus === 'on_the_way')) {
+      return { code: 'ride_in_progress', label: 'Ride in Progress' };
     }
-    return { code: 'picked_up', label: 'Picked up' };
+    return { code: 'picked_up', label: 'Picked Up' };
   }
 
-  const tripActive = tripStatus === 'on_the_way' || isDriverLive;
+  if (assignmentStatus === 'arrived') {
+    return { code: 'arrived_at_pickup', label: 'Driver has arrived at your pickup' };
+  }
+
+  const tripActive = tripStatus === 'on_the_way' || isDriverLive || assignmentStatus === 'approaching';
   if (!tripActive) {
-    return { code: 'driver_assigned', label: 'Driver assigned' };
+    return { code: 'driver_assigned', label: 'Driver Assigned' };
   }
 
   if (stopsAheadCount > 0) {
-    return { code: 'picking_up_other', label: 'Picking up another student' };
+    return { code: 'picking_up_other', label: 'Driver is picking up another student' };
   }
 
-  if (
-    assignmentStatus === 'approaching' ||
-    (distanceKm !== null && distanceKm <= 2.5) ||
-    (etaMinutes !== null && etaMinutes <= 7)
-  ) {
-    return { code: 'approaching_pickup', label: 'Driver approaching your pickup' };
+  // Next stop on route: check physical GPS arrival proximity first
+  if (isDriverLive && directDistanceToStopKm !== null && directDistanceToStopKm <= ARRIVAL_PROXIMITY_KM) {
+    return { code: 'arrived_at_pickup', label: 'Driver has arrived at your pickup' };
   }
 
-  return { code: 'driver_approaching', label: 'Driver approaching' };
+  return { code: 'approaching_pickup', label: 'Driver is approaching your pickup' };
 }

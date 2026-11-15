@@ -8,7 +8,6 @@ import {
   Shield,
   Users,
   Compass,
-  ArrowRight,
   RefreshCw,
   Play,
   Square,
@@ -21,6 +20,11 @@ import {
   Building,
   Flag,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Route,
+  Edit3,
+  Trash2,
 } from 'lucide-react';
 import { User, DriverTrip, Vehicle, DriverProfile } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
@@ -44,6 +48,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   const [trips, setTrips] = useState<DriverTrip[]>([]);
   const [incomingRequests, setIncomingRequests] = useState<any[]>([]);
   const [selectedTripId, setSelectedTripId] = useState<number | null>(null);
+  const [isRouteExpanded, setIsRouteExpanded] = useState<boolean>(false);
 
   const [isSharing, setIsSharing] = useState<boolean>(false);
   const [locationStatus, setLocationStatus] = useState<string>('Offline');
@@ -80,6 +85,23 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   const [updatingTripId, setUpdatingTripId] = useState<number | null>(null);
   const [updatingAssignmentId, setUpdatingAssignmentId] = useState<number | null>(null);
 
+  // Driver Vehicle Information Modal State
+  const [showVehicleModal, setShowVehicleModal] = useState<boolean>(false);
+  const [vehicleForm, setVehicleForm] = useState<{
+    model: string;
+    registrationNumber: string;
+    color: string;
+    capacity: string;
+  }>({
+    model: '',
+    registrationNumber: '',
+    color: '',
+    capacity: '',
+  });
+  const [savingVehicle, setSavingVehicle] = useState<boolean>(false);
+  const [clearingVehicle, setClearingVehicle] = useState<boolean>(false);
+  const [vehicleError, setVehicleError] = useState<string | null>(null);
+
   const stopGpsWatch = () => {
     if (watchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(watchIdRef.current);
@@ -115,8 +137,13 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
         }
 
         if (fetchedTrips.length > 0) {
+          const preferredTrip =
+            fetchedTrips.find((t) => t.status === 'on_the_way') ||
+            fetchedTrips.find((t) => t.tripType === 'pickup' && t.status !== 'completed') ||
+            fetchedTrips.find((t) => t.status !== 'completed') ||
+            fetchedTrips[0];
           setSelectedTripId((prev) =>
-            prev && fetchedTrips.some((t) => t.id === prev) ? prev : fetchedTrips[0].id
+            prev && fetchedTrips.some((t) => t.id === prev) ? prev : preferredTrip.id
           );
         } else {
           setSelectedTripId(null);
@@ -520,7 +547,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
 
   const handleUpdateStopStatus = async (
     assignmentId: number,
-    status: 'approaching' | 'picked_up' | 'dropped'
+    status: 'approaching' | 'arrived' | 'picked_up' | 'dropped'
   ) => {
     if (updatingAssignmentId !== null) return;
     setUpdatingAssignmentId(assignmentId);
@@ -543,6 +570,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       } else {
         const labelMap = {
           approaching: 'Driver approaching notification sent to student.',
+          arrived: 'Arrival notification sent to student.',
           picked_up: 'Student marked picked up. Shared route & ETAs updated.',
           dropped: 'Student marked dropped off.',
         };
@@ -557,7 +585,260 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     }
   };
 
-  const activeTrip = trips.find((t) => t.id === selectedTripId) || trips[0];
+  // Vehicle Details Management
+  const openVehicleModal = () => {
+    setVehicleError(null);
+    setVehicleForm({
+      model: vehicle?.model?.trim() || '',
+      registrationNumber: vehicle?.registrationNumber?.trim() || '',
+      color: vehicle?.color?.trim() || '',
+      capacity: vehicle?.capacity ? String(vehicle.capacity) : '',
+    });
+    setShowVehicleModal(true);
+  };
+
+  const handleSaveVehicle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingVehicle) return;
+    setVehicleError(null);
+
+    const model = vehicleForm.model.trim();
+    const registrationNumber = vehicleForm.registrationNumber.trim().toUpperCase();
+    const color = vehicleForm.color.trim();
+    const capacity = Number(vehicleForm.capacity);
+
+    if (!model) {
+      setVehicleError('Please enter your vehicle model.');
+      return;
+    }
+    if (!registrationNumber) {
+      setVehicleError('Please enter your vehicle registration / plate number.');
+      return;
+    }
+    if (!vehicleForm.capacity.trim() || isNaN(capacity) || capacity < 1 || capacity > 60) {
+      setVehicleError('Please enter a valid seating capacity between 1 and 60.');
+      return;
+    }
+
+    setSavingVehicle(true);
+    try {
+      const res = await fetch('/api/driver/vehicle', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-uniride-user': currentUser.uid,
+        },
+        body: JSON.stringify({ model, registrationNumber, color, capacity }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setVehicleError(data.error || 'Failed to save vehicle details.');
+        return;
+      }
+      setVehicle(data.vehicle || null);
+      setShowVehicleModal(false);
+      setActionSuccess('Vehicle details saved and linked to your driver account.');
+      await fetchDriverData(selectedDate);
+      setTimeout(() => setActionSuccess(null), 4000);
+    } catch {
+      setVehicleError('Network error while saving vehicle details.');
+    } finally {
+      setSavingVehicle(false);
+    }
+  };
+
+  const handleClearVehicle = async () => {
+    if (clearingVehicle) return;
+    setVehicleError(null);
+    setClearingVehicle(true);
+    try {
+      const res = await fetch('/api/driver/vehicle', {
+        method: 'DELETE',
+        headers: {
+          'x-uniride-user': currentUser.uid,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setVehicleError(data.error || 'Failed to clear vehicle details.');
+        return;
+      }
+      setVehicle(null);
+      setShowVehicleModal(false);
+      setActionSuccess('Vehicle details removed.');
+      await fetchDriverData(selectedDate);
+      setTimeout(() => setActionSuccess(null), 4000);
+    } catch {
+      setVehicleError('Network error while clearing vehicle details.');
+    } finally {
+      setClearingVehicle(false);
+    }
+  };
+
+  const activeTrip =
+    trips.find((t) => t.id === selectedTripId) ||
+    trips.find((t) => t.status === 'on_the_way') ||
+    trips.find((t) => t.tripType === 'pickup' && t.status !== 'completed') ||
+    trips[0];
+
+  // Consolidate all assigned trips & students for selectedDate into a single structured route view
+  const pickupTrips = trips.filter((t) => t.tripType === 'pickup');
+  const dropoffTrips = trips.filter((t) => t.tripType === 'dropoff');
+
+  type ConsolidatedStudentRow = {
+    key: string;
+    scheduleId?: number;
+    student: DriverTrip['stops'][number]['student'];
+    pickupTrip?: DriverTrip;
+    pickupStop?: DriverTrip['stops'][number];
+    dropoffTrip?: DriverTrip;
+    dropoffStop?: DriverTrip['stops'][number];
+    currentLeg: 'pickup' | 'dropoff';
+    currentTrip: DriverTrip;
+    currentStop: DriverTrip['stops'][number];
+    isNextPickup: boolean;
+    statusLabel: string;
+    statusTone: 'emerald' | 'blue' | 'amber' | 'slate';
+    etaMinutes: number | null;
+    distanceKm: number | null;
+  };
+
+  const consolidatedMap = new Map<
+    string,
+    {
+      key: string;
+      scheduleId?: number;
+      student: DriverTrip['stops'][number]['student'];
+      pickupTrip?: DriverTrip;
+      pickupStop?: DriverTrip['stops'][number];
+      dropoffTrip?: DriverTrip;
+      dropoffStop?: DriverTrip['stops'][number];
+    }
+  >();
+
+  for (const trip of [...pickupTrips, ...dropoffTrips]) {
+    for (const stop of trip.stops || []) {
+      const key = stop.scheduleId ? `sched-${stop.scheduleId}` : `student-${stop.student.id}`;
+      const existing = consolidatedMap.get(key) || {
+        key,
+        scheduleId: stop.scheduleId,
+        student: stop.student,
+      };
+      // Prefer richer stop info
+      existing.student = { ...existing.student, ...stop.student };
+      if (trip.tripType === 'pickup') {
+        existing.pickupTrip = trip;
+        existing.pickupStop = stop;
+      } else {
+        existing.dropoffTrip = trip;
+        existing.dropoffStop = stop;
+      }
+      consolidatedMap.set(key, existing);
+    }
+  }
+
+  // Determine the single primary active/upcoming trip so only one stop is highlighted as Next Pickup
+  const primaryTripForNextPickup =
+    trips.find((t) => t.status === 'on_the_way' && Boolean(t.nextStopAssignmentId)) ||
+    trips.find((t) => t.tripType === 'pickup' && t.status !== 'completed' && Boolean(t.nextStopAssignmentId)) ||
+    trips.find((t) => t.status !== 'completed' && Boolean(t.nextStopAssignmentId)) ||
+    null;
+
+  const consolidatedStudents: ConsolidatedStudentRow[] = Array.from(consolidatedMap.values())
+    .map((entry) => {
+      const pickupActive =
+        entry.pickupTrip &&
+        entry.pickupStop &&
+        entry.pickupTrip.status !== 'completed' &&
+        entry.pickupStop.status !== 'dropped';
+
+      const useDropoffLeg = !pickupActive && Boolean(entry.dropoffTrip && entry.dropoffStop);
+      const currentLeg: 'pickup' | 'dropoff' = useDropoffLeg ? 'dropoff' : 'pickup';
+      const currentTrip = (useDropoffLeg ? entry.dropoffTrip : entry.pickupTrip || entry.dropoffTrip)!;
+      const currentStop = (useDropoffLeg ? entry.dropoffStop : entry.pickupStop || entry.dropoffStop)!;
+
+      const isTripDone = currentTrip.status === 'completed' || currentStop.status === 'dropped';
+      const isNextPickup =
+        !isTripDone &&
+        currentStop.status !== 'picked_up' &&
+        Boolean(primaryTripForNextPickup) &&
+        currentTrip.id === primaryTripForNextPickup!.id &&
+        currentStop.assignmentId === primaryTripForNextPickup!.nextStopAssignmentId;
+
+      let statusLabel = 'Waiting for pickup';
+      let statusTone: 'emerald' | 'blue' | 'amber' | 'slate' = 'slate';
+
+      if (isTripDone) {
+        statusLabel = 'Completed';
+        statusTone = 'slate';
+      } else if (currentStop.status === 'picked_up') {
+        const allCollected = (currentTrip.stops || []).every(
+          (st) => st.status === 'picked_up' || st.status === 'dropped'
+        );
+        statusLabel = allCollected && isSharing ? 'Travelling to destination' : 'Picked up';
+        statusTone = 'emerald';
+      } else if (currentStop.status === 'arrived') {
+        statusLabel = 'Arrived at pickup';
+        statusTone = 'amber';
+      } else if (currentStop.status === 'approaching') {
+        statusLabel = 'Driver approaching';
+        statusTone = 'blue';
+      } else {
+        statusLabel = currentTrip.status === 'on_the_way' ? 'Waiting for pickup' : 'Waiting for pickup';
+        statusTone = 'slate';
+      }
+
+      return {
+        ...entry,
+        currentLeg,
+        currentTrip,
+        currentStop,
+        isNextPickup,
+        statusLabel,
+        statusTone,
+        etaMinutes: !isTripDone && currentStop.status !== 'picked_up' ? currentStop.etaMinutes ?? null : null,
+        distanceKm: !isTripDone && currentStop.status !== 'picked_up' ? currentStop.distanceKm ?? null : null,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isNextPickup !== b.isNextPickup) return a.isNextPickup ? -1 : 1;
+      const orderA = a.pickupStop?.stopOrder ?? a.currentStop.stopOrder ?? 999;
+      const orderB = b.pickupStop?.stopOrder ?? b.currentStop.stopOrder ?? 999;
+      return orderA - orderB;
+    });
+
+  const totalAssignedStudentsCount = consolidatedStudents.length;
+  const totalPickupsCount = consolidatedStudents.filter((s) => Boolean(s.pickupStop)).length;
+  const totalDropoffsCount = consolidatedStudents.filter((s) => Boolean(s.dropoffStop)).length;
+  const completedPickupsCount = consolidatedStudents.filter(
+    (s) => s.pickupStop && (s.pickupStop.status === 'picked_up' || s.pickupStop.status === 'dropped' || s.pickupTrip?.status === 'completed')
+  ).length;
+  const completedDropoffsCount = consolidatedStudents.filter(
+    (s) => s.dropoffStop && (s.dropoffStop.status === 'dropped' || s.dropoffTrip?.status === 'completed')
+  ).length;
+
+  const uniqueClassShifts = Array.from(
+    new Set(
+      consolidatedStudents
+        .map((s) => s.student.classStartTime)
+        .filter((t): t is string => Boolean(t))
+    )
+  );
+  const routeScheduleSummary =
+    uniqueClassShifts.length > 0
+      ? `Classes: ${uniqueClassShifts.join(', ')}`
+      : trips.length > 0
+      ? `${trips.map((t) => `${t.tripType === 'pickup' ? 'Pickup' : 'Return'} ${t.timing}`).slice(0, 2).join(' • ')}`
+      : 'No scheduled route';
+
+  const overallRouteStatus: 'No Assigned Rides' | 'Completed' | 'Route Active' | 'Scheduled' =
+    trips.length === 0 || totalAssignedStudentsCount === 0
+      ? 'No Assigned Rides'
+      : trips.every((t) => t.status === 'completed')
+      ? 'Completed'
+      : trips.some((t) => t.status === 'on_the_way') || isSharing
+      ? 'Route Active'
+      : 'Scheduled';
 
   // Collect real unique university/drop-off destinations from assigned students
   const uniqueDestinations: Array<{ address: string; lat: number; lng: number }> = [];
@@ -590,8 +871,12 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       lat: currentCoords.lat,
       lng: currentCoords.lng,
       type: 'driver',
-      title: 'Your Van (Campus Shuttle)',
-      subtitle: `${vehicle?.capacity || 14} Seats • Active`,
+      title: vehicle?.model?.trim() ? `Your Vehicle (${vehicle.model})` : 'Your Vehicle (Live GPS)',
+      subtitle: vehicle?.registrationNumber?.trim()
+        ? `${vehicle.registrationNumber}${vehicle.capacity ? ` • ${vehicle.capacity} Seats` : ''} • Active`
+        : vehicle?.capacity
+        ? `${vehicle.capacity} Seats • Active`
+        : 'Live GPS Active',
       badge: 'Live GPS',
       isSharing: true,
     });
@@ -767,6 +1052,108 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
         </button>
       </div>
 
+      {/* MY VEHICLE INFORMATION CARD */}
+      <div
+        data-testid="driver-vehicle-card"
+        className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0">
+              <Car className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">My Vehicle Details</h3>
+              <p className="text-xs text-slate-500">
+                Only vehicle information you enter is shown to your assigned students.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {vehicle && (
+              <button
+                type="button"
+                onClick={handleClearVehicle}
+                disabled={clearingVehicle}
+                data-testid="clear-vehicle-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{clearingVehicle ? 'Clearing...' : 'Clear Vehicle'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openVehicleModal}
+              data-testid="edit-vehicle-btn"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>{vehicle ? 'Edit Vehicle Details' : 'Add Vehicle Details'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Vehicle Model
+            </div>
+            <div
+              data-testid="driver-vehicle-model"
+              className={`text-sm font-bold mt-0.5 truncate ${
+                vehicle?.model?.trim() ? 'text-slate-900' : 'text-slate-400 italic'
+              }`}
+            >
+              {vehicle?.model?.trim() || 'Not provided'}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Plate Number
+            </div>
+            <div
+              data-testid="driver-vehicle-plate"
+              className={`text-sm font-bold mt-0.5 truncate ${
+                vehicle?.registrationNumber?.trim() ? 'text-slate-900 font-mono' : 'text-slate-400 italic'
+              }`}
+            >
+              {vehicle?.registrationNumber?.trim() || 'Not provided'}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Color
+            </div>
+            <div
+              data-testid="driver-vehicle-color"
+              className={`text-sm font-bold mt-0.5 truncate ${
+                vehicle?.color?.trim() ? 'text-slate-900' : 'text-slate-400 italic'
+              }`}
+            >
+              {vehicle?.color?.trim() || 'Not provided'}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Seating Capacity
+            </div>
+            <div
+              data-testid="driver-vehicle-capacity"
+              className={`text-sm font-bold mt-0.5 truncate ${
+                vehicle?.capacity ? 'text-slate-900' : 'text-slate-400 italic'
+              }`}
+            >
+              {vehicle?.capacity ? `${vehicle.capacity} Seats` : 'Not provided'}
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* INCOMING RIDE REQUESTS SECTION */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
         <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
@@ -776,12 +1163,12 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
               Incoming Student Ride Requests ({incomingRequests.length})
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Students who booked transportation for {selectedDate}. Click "Accept Ride" to assign them to your van route.
+              Students who booked transportation for {selectedDate}. Click "Accept Ride" to assign them to your route.
             </p>
           </div>
 
           <span className="text-xs font-semibold px-2.5 py-1 bg-blue-50 text-blue-700 rounded-full">
-            Van Capacity: {vehicle?.capacity || 14} Seats
+            {vehicle?.capacity ? `Capacity: ${vehicle.capacity} Seats` : 'Vehicle: Not provided'}
           </span>
         </div>
 
@@ -897,336 +1284,462 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
         )}
       </div>
 
-      {/* TRIP SELECTOR PILLS */}
-      <div className="space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-          Your Assigned Trips ({trips.length} Trips)
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {trips.map((t) => {
-            const isSelected = selectedTripId === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSelectedTripId(t.id)}
-                className={`p-4 rounded-xl border text-left transition flex flex-col justify-between gap-3 ${
-                  isSelected
-                    ? 'border-blue-600 bg-blue-50/70 shadow-sm ring-2 ring-blue-500/20'
-                    : 'border-slate-200 hover:border-slate-300 bg-white'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span
-                    className={`text-xs font-extrabold uppercase px-2 py-0.5 rounded ${
-                      t.tripType === 'pickup'
-                        ? 'bg-blue-100 text-blue-800'
-                        : 'bg-indigo-100 text-indigo-800'
-                    }`}
-                  >
-                    {t.tripType.toUpperCase()}
-                  </span>
-                  <span className="text-xs font-bold text-slate-600 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                    {t.timing}
-                  </span>
-                </div>
-
-                <div>
-                  <div className="text-base font-bold text-slate-900">
-                    {t.stops?.length || 0} Students Assigned
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Van Capacity: {vehicle?.capacity || 14} Seats
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-xs font-semibold text-blue-600 pt-2 border-t border-slate-100">
-                  <span>View Route Details</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
-              </button>
-            );
-          })}
+      {/* CONSOLIDATED ASSIGNED ROUTE SUMMARY CARD + EXPANDABLE ACCORDION MANIFEST */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Your Assigned Trips
+          </h3>
+          {trips.length > 0 && (
+            <span className="text-xs text-slate-500 font-medium">
+              {vehicle?.capacity ? `Vehicle Capacity: ${vehicle.capacity} Seats` : 'Vehicle: Not provided'}
+            </span>
+          )}
         </div>
-      </div>
 
-      {/* TRIP DETAILS & INTERACTIVE ROUTE MAP */}
-      {activeTrip ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          {/* LEFT: Student Stop Manifest in Route Sequence */}
-          <div className="lg:col-span-6 space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div className="flex items-center justify-between gap-3 flex-wrap mb-4 pb-3 border-b border-slate-100">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <Users className="w-5 h-5 text-blue-600" />
-                    Route Stops & Student Manifest
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Optimized shared pickup sequence ({activeTrip.stops?.length || 0} / {vehicle?.capacity || 14} seats).
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold uppercase ${
-                      activeTrip.status === 'on_the_way'
-                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                        : activeTrip.status === 'completed'
-                        ? 'bg-slate-200 text-slate-700'
-                        : 'bg-blue-100 text-blue-800 border border-blue-200'
-                    }`}
-                  >
-                    {activeTrip.status.replace(/_/g, ' ')}
-                  </span>
-
-                  {activeTrip.status === 'scheduled' && (
-                    <button
-                      type="button"
-                      disabled={updatingTripId === activeTrip.id}
-                      onClick={() => handleStartTrip(activeTrip.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>{updatingTripId === activeTrip.id ? 'Starting...' : 'Start Route'}</span>
-                    </button>
-                  )}
-
-                  {activeTrip.status !== 'completed' && activeTrip.stops && activeTrip.stops.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={updatingTripId === activeTrip.id}
-                      onClick={() => handleCompleteTrip(activeTrip.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
-                    >
-                      <Flag className="w-3.5 h-3.5" />
-                      <span>Complete Trip</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {activeTrip.stops && activeTrip.stops.length > 0 ? (
-                <div className="space-y-3">
-                  {activeTrip.stops.map((stop) => {
-                    const isNextStop = stop.assignmentId === activeTrip.nextStopAssignmentId;
-                    const isPickedUp = stop.status === 'picked_up';
-                    const isDropped = stop.status === 'dropped';
-                    const isApproaching = stop.status === 'approaching';
-                    const isUpdating = updatingAssignmentId === stop.assignmentId;
-
-                    return (
-                      <div
-                        key={stop.assignmentId}
-                        className={`p-4 rounded-xl border transition space-y-3 ${
-                          isNextStop
-                            ? 'bg-rose-50/50 border-rose-300 ring-2 ring-rose-500/15'
-                            : isPickedUp || isDropped
-                            ? 'bg-emerald-50/40 border-emerald-200'
-                            : 'bg-slate-50 hover:bg-slate-100/80 border-slate-200'
+        {trips.length > 0 && totalAssignedStudentsCount > 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            {/* SINGLE COMPACT CONSOLIDATED ROUTE SUMMARY CARD (Toggleable Accordion Header) */}
+            <button
+              type="button"
+              onClick={() => setIsRouteExpanded((prev) => !prev)}
+              aria-expanded={isRouteExpanded}
+              data-testid="assigned-route-summary-card"
+              className="w-full p-5 sm:p-6 text-left hover:bg-slate-50/70 transition flex flex-col gap-4 cursor-pointer"
+            >
+              <div className="flex items-start sm:items-center justify-between gap-4 flex-wrap">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center shrink-0">
+                    <Route className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+                        Today’s Assigned Route
+                      </h3>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase border ${
+                          overallRouteStatus === 'Route Active'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : overallRouteStatus === 'Completed'
+                            ? 'bg-slate-100 text-slate-700 border-slate-200'
+                            : 'bg-blue-50 text-blue-700 border-blue-200'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="flex items-start gap-3 min-w-0">
-                            <div
-                              className={`w-8 h-8 rounded-full text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs ${
-                                isPickedUp || isDropped
-                                  ? 'bg-emerald-600'
-                                  : isNextStop
-                                  ? 'bg-rose-600'
-                                  : 'bg-blue-600'
-                              }`}
-                            >
-                              {isPickedUp || isDropped ? '✓' : `#${stop.stopOrder}`}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <h4 className="font-bold text-slate-900 text-sm">{stop.student.name}</h4>
-                                {isNextStop && !isPickedUp && !isDropped && (
-                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-rose-600 text-white">
-                                    Next Pickup
-                                  </span>
-                                )}
-                                <span
-                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                                    isDropped
-                                      ? 'bg-slate-200 text-slate-700'
-                                      : isPickedUp
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : isApproaching
-                                      ? 'bg-blue-100 text-blue-800'
-                                      : 'bg-slate-200 text-slate-700'
-                                  }`}
-                                >
-                                  {stop.status.replace(/_/g, ' ')}
-                                </span>
-                                {stop.etaMinutes != null && !isPickedUp && !isDropped && (
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                    ETA ~{stop.etaMinutes} min ({stop.distanceKm} km)
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs font-medium text-slate-700 mt-1 flex items-start gap-1.5">
-                                <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
-                                <span>
-                                  {stop.student.address}
-                                  {stop.student.area ? ` (${stop.student.area})` : ''}
-                                </span>
-                              </p>
-                              {stop.student.destination && (
-                                <p className="text-xs text-indigo-700 font-medium mt-0.5 flex items-start gap-1.5">
-                                  <Building className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
-                                  <span>Drop-off: {stop.student.destination}</span>
-                                </p>
-                              )}
-                              {stop.student.studentIdNumber && (
-                                <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                                  ID: {stop.student.studentIdNumber}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleViewStopLocation(stop)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition shadow-2xs"
-                              title={`View ${stop.student.name}'s Pickup Location on Map`}
-                            >
-                              <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                              <span>Location</span>
-                            </button>
-                            <a
-                              href={`tel:${stop.student.phone}`}
-                              className="p-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-xs"
-                              title={`Call ${stop.student.name}`}
-                            >
-                              <Phone className="w-3.5 h-3.5" />
-                            </a>
-                          </div>
-                        </div>
-
-                        {/* Driver Stop Status Action Controls */}
-                        {activeTrip.status !== 'completed' && !isDropped && (
-                          <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-2 justify-end">
-                            {!isApproaching && !isPickedUp && (
-                              <button
-                                type="button"
-                                disabled={updatingAssignmentId !== null}
-                                onClick={() => handleUpdateStopStatus(stop.assignmentId, 'approaching')}
-                                className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                              >
-                                {isUpdating ? 'Updating...' : 'Mark Approaching'}
-                              </button>
-                            )}
-                            {!isPickedUp && (
-                              <button
-                                type="button"
-                                disabled={updatingAssignmentId !== null}
-                                onClick={() => handleUpdateStopStatus(stop.assignmentId, 'picked_up')}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>{isUpdating ? 'Updating...' : 'Mark Picked Up'}</span>
-                              </button>
-                            )}
-                            {isPickedUp && (
-                              <button
-                                type="button"
-                                disabled={updatingAssignmentId !== null}
-                                onClick={() => handleUpdateStopStatus(stop.assignmentId, 'dropped')}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>{isUpdating ? 'Updating...' : 'Mark Dropped Off'}</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {/* Real University / Drop-off Destination End Stops */}
-                  {uniqueDestinations.length > 0 ? (
-                    uniqueDestinations.map((dest, idx) => (
-                      <div key={idx} className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow">
-                          <Building className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <h4 className="font-bold text-indigo-950 text-sm truncate">{dest.address}</h4>
-                          <p className="text-xs text-indigo-700 font-mono">
-                            Confirmed Drop-off • {dest.lat.toFixed(5)}, {dest.lng.toFixed(5)}
-                          </p>
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="p-4 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-600">
-                      Destination coordinates unavailable for assigned stops.
+                        {overallRouteStatus}
+                      </span>
                     </div>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      {routeScheduleSummary} • {selectedDate}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold shrink-0">
+                  <span>{isRouteExpanded ? 'Hide Students' : 'View Assigned Students'}</span>
+                  {isRouteExpanded ? (
+                    <ChevronUp className="w-4 h-4 text-slate-600" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-600" />
                   )}
                 </div>
-              ) : (
-                <div className="py-12 text-center text-slate-400 text-sm">
-                  No students assigned to this trip yet. Accept incoming requests above.
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* RIGHT: Live Continuous Shared Route Map */}
-          <div className="lg:col-span-6 space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <Compass className="w-5 h-5 text-indigo-600" />
-                  Shared Road Route & Van Position
-                </h3>
-                <span className="text-xs text-slate-500">
-                  {isSharing ? 'Live GPS Active' : 'GPS Standby'}
-                </span>
               </div>
 
-              <TransportationMap
-                markers={mapMarkers}
-                routePoints={activeTrip.sharedRoutePoints || []}
-                routeInfo={activeTrip.routeInfo || null}
-                routeUnavailableReason={activeTrip.routeUnavailableReason || null}
-                showRouteLine={true}
-                pickupLegendLabel="Student Stops"
-                dropoffLegendLabel="University Drop-offs"
-                className="h-[460px] w-full rounded-xl overflow-hidden border border-slate-200 relative"
-              />
+              {/* Compact Route KPI Metrics */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Total Students Assigned
+                  </div>
+                  <div className="text-lg font-black text-slate-900 mt-0.5">
+                    {totalAssignedStudentsCount}
+                  </div>
+                </div>
 
-              <div className="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-slate-900 border-2 border-emerald-400 inline-block" />
-                  <span>Your Van {isSharing ? '(Live)' : '(Offline)'}</span>
+                <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-100">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-700">
+                    Total Pickups
+                  </div>
+                  <div className="text-lg font-black text-blue-950 mt-0.5">
+                    {totalPickupsCount}
+                    <span className="text-xs font-semibold text-blue-700 ml-1.5">
+                      ({completedPickupsCount} done)
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-rose-600 inline-block" />
-                  <span>Next Pickup</span>
+
+                <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700">
+                    Total Drop-offs
+                  </div>
+                  <div className="text-lg font-black text-indigo-950 mt-0.5">
+                    {totalDropoffsCount}
+                    <span className="text-xs font-semibold text-indigo-700 ml-1.5">
+                      ({completedDropoffsCount} done)
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-blue-600 inline-block" />
-                  <span>Scheduled Stops</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-md bg-indigo-600 inline-block" />
-                  <span>Student Drop-offs</span>
+
+                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+                    Route Status
+                  </div>
+                  <div className="text-sm font-extrabold text-emerald-950 mt-1 truncate">
+                    {overallRouteStatus}
+                  </div>
                 </div>
               </div>
+            </button>
+
+            {/* EXPANDABLE ACCORDION SECTION: Shift Controls + Organized Assigned Student List */}
+            {isRouteExpanded && (
+              <div
+                data-testid="assigned-route-expanded-list"
+                className="border-t border-slate-200 bg-slate-50/50 p-5 sm:p-6 space-y-5"
+              >
+                {/* Shift / Leg Trip Controls (Start Route, Complete Trip & Map Focus) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Route Legs & Shift Controls ({trips.length})
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Select a leg to inspect on the map or start/complete the route
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2.5">
+                    {trips.map((trip) => {
+                      const isMapFocused = activeTrip?.id === trip.id;
+                      return (
+                        <div
+                          key={trip.id}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition ${
+                            isMapFocused
+                              ? 'bg-white border-blue-500 ring-2 ring-blue-500/15 shadow-2xs'
+                              : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTripId(trip.id)}
+                            className="flex items-center gap-2 text-left cursor-pointer"
+                            title="Show this leg on the Live Shared Route Map"
+                          >
+                            <span
+                              className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded ${
+                                trip.tripType === 'pickup'
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-indigo-100 text-indigo-800'
+                              }`}
+                            >
+                              {trip.tripType === 'pickup' ? 'Pickup' : 'Drop-off'}
+                            </span>
+                            <span className="font-bold text-slate-800">{trip.timing}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                trip.status === 'on_the_way'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : trip.status === 'completed'
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {trip.status.replace(/_/g, ' ')}
+                            </span>
+                          </button>
+
+                          {trip.status === 'scheduled' && (
+                            <button
+                              type="button"
+                              disabled={updatingTripId === trip.id}
+                              onClick={() => handleStartTrip(trip.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <Play className="w-3 h-3" />
+                              <span>{updatingTripId === trip.id ? 'Starting...' : 'Start Route'}</span>
+                            </button>
+                          )}
+
+                          {trip.status !== 'completed' && trip.stops && trip.stops.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={updatingTripId === trip.id}
+                              onClick={() => handleCompleteTrip(trip.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <Flag className="w-3 h-3" />
+                              <span>Complete Trip</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Organized Student Manifest Accordion List */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <Users className="w-4 h-4 text-blue-600" />
+                      Assigned Students & Route Stops ({consolidatedStudents.length})
+                    </h4>
+                  </div>
+
+                  <div className="space-y-3">
+                    {consolidatedStudents.map((row, index) => {
+                      const stop = row.currentStop;
+                      const isUpdating = updatingAssignmentId === stop.assignmentId;
+                      const isDone = row.currentTrip.status === 'completed' || stop.status === 'dropped';
+                      const isPickedUp = stop.status === 'picked_up';
+                      const isApproaching = stop.status === 'approaching';
+                      const isArrived = stop.status === 'arrived';
+
+                      return (
+                        <div
+                          key={row.key}
+                          className={`p-4 rounded-xl border bg-white transition space-y-3 ${
+                            row.isNextPickup
+                              ? 'border-rose-300 ring-2 ring-rose-500/15 bg-rose-50/20'
+                              : isDone
+                              ? 'border-slate-200 opacity-90'
+                              : isPickedUp
+                              ? 'border-emerald-200 bg-emerald-50/20'
+                              : 'border-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-4 flex-wrap sm:flex-nowrap">
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
+                              <div
+                                className={`w-8 h-8 rounded-full text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs ${
+                                  isDone || isPickedUp
+                                    ? 'bg-emerald-600'
+                                    : row.isNextPickup
+                                    ? 'bg-rose-600'
+                                    : 'bg-blue-600'
+                                }`}
+                              >
+                                {isDone || isPickedUp ? '✓' : `#${stop.stopOrder || index + 1}`}
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <h5 className="font-bold text-slate-900 text-sm">{row.student.name}</h5>
+
+                                  {row.student.studentIdNumber && (
+                                    <span className="text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                      ID: {row.student.studentIdNumber}
+                                    </span>
+                                  )}
+
+                                  {row.isNextPickup && (
+                                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-rose-600 text-white">
+                                      Next Pickup
+                                    </span>
+                                  )}
+
+                                  <span
+                                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                                      row.statusTone === 'emerald'
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        : row.statusTone === 'blue'
+                                        ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                        : row.statusTone === 'amber'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    {row.statusLabel}
+                                  </span>
+
+                                  {row.etaMinutes != null && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                      Live ETA ~{row.etaMinutes} min
+                                      {row.distanceKm != null ? ` (${row.distanceKm} km)` : ''}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Class start, expected pickup, and return drop-off schedule pills */}
+                                <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] font-semibold">
+                                  {row.student.classStartTime && (
+                                    <span className="bg-blue-50 text-blue-800 border border-blue-100 px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                                      <Clock className="w-3 h-3 text-blue-600" />
+                                      Class: {row.student.classStartTime}
+                                    </span>
+                                  )}
+                                  {row.student.pickupTiming && (
+                                    <span className="bg-emerald-50 text-emerald-800 border border-emerald-100 px-2 py-0.5 rounded-md">
+                                      Pickup: {row.student.pickupTiming}
+                                    </span>
+                                  )}
+                                  {row.student.dropoffTiming && (
+                                    <span className="bg-indigo-50 text-indigo-800 border border-indigo-100 px-2 py-0.5 rounded-md">
+                                      Return Drop-off: {row.student.dropoffTiming}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Addresses */}
+                                <p className="text-xs font-medium text-slate-700 mt-2 flex items-start gap-1.5">
+                                  <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                                  <span>
+                                    Pickup: {row.student.address}
+                                    {row.student.area ? ` (${row.student.area})` : ''}
+                                  </span>
+                                </p>
+
+                                {row.student.destination && (
+                                  <p className="text-xs text-indigo-700 font-medium mt-0.5 flex items-start gap-1.5">
+                                    <Building className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                                    <span>Drop-off: {row.student.destination}</span>
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleViewStopLocation(stop)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition shadow-2xs cursor-pointer"
+                                title={`View ${row.student.name}'s Pickup Location on Map`}
+                              >
+                                <MapPin className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                <span>Location</span>
+                              </button>
+                              {row.student.phone && (
+                                <a
+                                  href={`tel:${row.student.phone}`}
+                                  className="p-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-xs"
+                                  title={`Call ${row.student.name}`}
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Unified Route Progress Action Controls */}
+                          {!isDone && row.currentTrip.status !== 'completed' && (
+                            <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                                {row.currentLeg === 'pickup' ? 'Morning Pickup Progress' : 'Return Drop-off Progress'}
+                              </span>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                {!isApproaching && !isArrived && !isPickedUp && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingAssignmentId !== null}
+                                    onClick={() => handleUpdateStopStatus(stop.assignmentId, 'approaching')}
+                                    className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {isUpdating ? 'Updating...' : 'Mark Approaching'}
+                                  </button>
+                                )}
+                                {!isArrived && !isPickedUp && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingAssignmentId !== null}
+                                    onClick={() => handleUpdateStopStatus(stop.assignmentId, 'arrived')}
+                                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {isUpdating ? 'Updating...' : 'Mark Arrived'}
+                                  </button>
+                                )}
+                                {!isPickedUp && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingAssignmentId !== null}
+                                    onClick={() => handleUpdateStopStatus(stop.assignmentId, 'picked_up')}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>{isUpdating ? 'Updating...' : 'Mark Picked Up'}</span>
+                                  </button>
+                                )}
+                                {isPickedUp && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingAssignmentId !== null}
+                                    onClick={() => handleUpdateStopStatus(stop.assignmentId, 'dropped')}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>{isUpdating ? 'Updating...' : 'Mark Dropped Off'}</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500">
+            <Car className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+            <h3 className="text-sm font-bold text-slate-700">No assigned trips for {selectedDate}.</h3>
+            <p className="text-xs text-slate-400 mt-1">
+              Accept incoming student ride requests above to build today’s assigned route.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* LIVE CONTINUOUS SHARED ROUTE MAP */}
+      {activeTrip && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Compass className="w-5 h-5 text-indigo-600" />
+                Shared Road Route & Van Position
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Showing {activeTrip.tripType === 'pickup' ? 'Morning Pickup' : 'Afternoon Drop-off'} ({activeTrip.timing}) • {activeTrip.stops?.length || 0} stop{(activeTrip.stops?.length || 0) === 1 ? '' : 's'}
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-slate-600">
+              {isSharing ? 'Live GPS Active' : 'GPS Standby'}
+            </span>
+          </div>
+
+          <TransportationMap
+            markers={mapMarkers}
+            routePoints={activeTrip.sharedRoutePoints || []}
+            routeInfo={activeTrip.routeInfo || null}
+            routeUnavailableReason={activeTrip.routeUnavailableReason || null}
+            showRouteLine={true}
+            pickupLegendLabel="Student Stops"
+            dropoffLegendLabel="University Drop-offs"
+            className="h-[460px] w-full rounded-xl overflow-hidden border border-slate-200 relative"
+          />
+
+          <div className="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-full bg-slate-900 border-2 border-emerald-400 inline-block" />
+              <span>Your Van {isSharing ? '(Live)' : '(Offline)'}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-full bg-rose-600 inline-block" />
+              <span>Next Pickup</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-full bg-blue-600 inline-block" />
+              <span>Scheduled Stops</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-md bg-indigo-600 inline-block" />
+              <span>Student Drop-offs</span>
             </div>
           </div>
-        </div>
-      ) : (
-        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
-          <Car className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <h3 className="text-base font-bold text-slate-700">No assigned trips.</h3>
         </div>
       )}
 
@@ -1458,6 +1971,128 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                 Understood
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* DRIVER VEHICLE DETAILS MODAL */}
+      {showVehicleModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden text-left">
+            <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center">
+                  <Car className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold">
+                    {vehicle ? 'Edit Vehicle Details' : 'Add Vehicle Details'}
+                  </h3>
+                  <p className="text-xs text-slate-300">
+                    Saved directly to your authenticated driver profile
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowVehicleModal(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveVehicle} className="p-5 space-y-4">
+              {vehicleError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{vehicleError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Vehicle Model <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={vehicleForm.model}
+                  onChange={(e) => setVehicleForm((f) => ({ ...f, model: e.target.value }))}
+                  placeholder="e.g. Toyota HiAce Commuter"
+                  data-testid="vehicle-input-model"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Registration / Plate Number <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={vehicleForm.registrationNumber}
+                  onChange={(e) =>
+                    setVehicleForm((f) => ({ ...f, registrationNumber: e.target.value.toUpperCase() }))
+                  }
+                  placeholder="e.g. ICT-782"
+                  data-testid="vehicle-input-plate"
+                  className="w-full px-3 py-2 text-sm font-mono uppercase border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Vehicle Color
+                  </label>
+                  <input
+                    type="text"
+                    value={vehicleForm.color}
+                    onChange={(e) => setVehicleForm((f) => ({ ...f, color: e.target.value }))}
+                    placeholder="Optional (e.g. Silver)"
+                    data-testid="vehicle-input-color"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Seating Capacity <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={60}
+                    value={vehicleForm.capacity}
+                    onChange={(e) => setVehicleForm((f) => ({ ...f, capacity: e.target.value }))}
+                    placeholder="e.g. 14"
+                    data-testid="vehicle-input-capacity"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowVehicleModal(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingVehicle}
+                  data-testid="save-vehicle-btn"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {savingVehicle ? 'Saving...' : 'Save Vehicle Details'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

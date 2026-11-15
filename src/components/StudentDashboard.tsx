@@ -646,8 +646,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   };
 
-  // Determine active trip for live tracking
-  const activeTrip = assignedPickupTrip || assignedDropoffTrip;
+  // Determine active trip for live tracking (prioritize active on_the_way leg, else pickup leg)
+  const activeTrip =
+    (assignedPickupTrip && assignedPickupTrip.status === 'on_the_way' ? assignedPickupTrip : null) ||
+    (assignedDropoffTrip && assignedDropoffTrip.status === 'on_the_way' ? assignedDropoffTrip : null) ||
+    (assignedPickupTrip && assignedPickupTrip.status !== 'completed' ? assignedPickupTrip : null) ||
+    assignedPickupTrip ||
+    assignedDropoffTrip;
   const isDriverSharing = Boolean(
     activeTrip?.liveTracking?.isSharing &&
     activeTrip.liveTracking.latitude !== 0 &&
@@ -688,7 +693,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       lng: activeTrip.liveTracking.longitude,
       type: 'driver',
       title: `Driver: ${activeTrip.driver.name}`,
-      subtitle: activeTrip.vehicle?.model || 'University Transport Van',
+      subtitle: activeTrip.vehicle?.model?.trim() || 'Assigned Driver',
       badge:
         activeTrip.liveTracking.etaMinutes != null
           ? `~${activeTrip.liveTracking.etaMinutes} min ETA`
@@ -1165,10 +1170,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               {activeTrip ? (
                 <span
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
-                    activeTrip.pickupStatusCode === 'completed' || activeTrip.pickupStatusCode === 'picked_up'
+                    activeTrip.pickupStatusCode === 'completed' ||
+                    activeTrip.pickupStatusCode === 'picked_up' ||
+                    activeTrip.pickupStatusCode === 'ride_in_progress' ||
+                    activeTrip.pickupStatusCode === 'arrived_at_pickup'
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : activeTrip.pickupStatusCode === 'approaching_pickup' || activeTrip.pickupStatusCode === 'driver_approaching'
+                      : activeTrip.pickupStatusCode === 'approaching_pickup' ||
+                        activeTrip.pickupStatusCode === 'driver_approaching'
                       ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : activeTrip.pickupStatusCode === 'picking_up_other'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
                       : isDriverSharing
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : 'bg-slate-100 text-slate-700 border-slate-200'
@@ -1177,7 +1188,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   {isDriverSharing && activeTrip.pickupStatusCode !== 'completed' && (
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
                   )}
-                  <span>{activeTrip.pickupStatusLabel || pickupStatusLabel || 'Driver assigned'}</span>
+                  <span>{activeTrip.pickupStatusLabel || pickupStatusLabel || 'Driver Assigned'}</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 text-slate-600 rounded-full text-xs font-medium">
@@ -1218,25 +1229,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   </a>
                 </div>
 
-                {/* Vehicle Specs */}
-                {activeTrip.vehicle && (
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-medium">Vehicle</span>
-                      <strong className="text-xs text-slate-800 block truncate">{activeTrip.vehicle.model || 'Shuttle Van'}</strong>
-                    </div>
-                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-medium">Plate</span>
-                      <strong className="text-xs text-slate-800 block font-mono">{activeTrip.vehicle.regNumber}</strong>
-                    </div>
-                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-medium">Color</span>
-                      <strong className="text-xs text-slate-800 block">{activeTrip.vehicle.color || 'White'}</strong>
-                    </div>
+                {/* Genuine Driver Vehicle Details (never invented; shows "Not provided" when missing) */}
+                <div className="grid grid-cols-3 gap-3 text-center">
+                  <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
+                    <span className="text-[10px] text-slate-400 block font-medium">Vehicle</span>
+                    <strong className="text-xs text-slate-800 block truncate">
+                      {activeTrip.vehicle?.model?.trim() || 'Not provided'}
+                    </strong>
                   </div>
-                )}
+                  <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
+                    <span className="text-[10px] text-slate-400 block font-medium">Plate</span>
+                    <strong className="text-xs text-slate-800 block font-mono truncate">
+                      {activeTrip.vehicle?.regNumber?.trim() || 'Not provided'}
+                    </strong>
+                  </div>
+                  <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
+                    <span className="text-[10px] text-slate-400 block font-medium">Color</span>
+                    <strong className="text-xs text-slate-800 block truncate">
+                      {activeTrip.vehicle?.color?.trim() || 'Not provided'}
+                    </strong>
+                  </div>
+                </div>
 
-                {/* Real-Time Sequential ETA Card (ONLY when driver is genuinely sharing live GPS) */}
+                {/* Real-Time Pickup Progress & Sequential ETA Card */}
                 {isDriverSharing && activeTrip.liveTracking ? (
                   <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -1248,18 +1263,26 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           {activeTrip.pickupStatusLabel || 'Driver Live On Road'}
                         </div>
                         <div className="text-xs text-emerald-700">
-                          {activeTrip.stopsAheadCount && activeTrip.stopsAheadCount > 0 && activeTrip.assignmentStatus !== 'picked_up' && activeTrip.assignmentStatus !== 'dropped'
-                            ? `${activeTrip.stopsAheadCount} scheduled pickup${activeTrip.stopsAheadCount > 1 ? 's' : ''} ahead of your stop on shared route`
+                          {activeTrip.pickupStatusCode === 'picking_up_other' && activeTrip.stopsAheadCount && activeTrip.stopsAheadCount > 0
+                            ? `${activeTrip.stopsAheadCount} scheduled pickup${activeTrip.stopsAheadCount > 1 ? 's' : ''} ahead on route • Est. pickup: ${activeTrip.scheduledPickupTime || selectedPickupTiming}`
+                            : activeTrip.pickupStatusCode === 'arrived_at_pickup'
+                            ? 'Your assigned van has reached your pickup location.'
+                            : activeTrip.pickupStatusCode === 'picked_up'
+                            ? 'You are on board. Waiting for route departure.'
+                            : activeTrip.pickupStatusCode === 'ride_in_progress'
+                            ? 'On road toward your drop-off destination.'
                             : activeTrip.liveTracking.etaUnavailableReason
                             ? activeTrip.liveTracking.etaUnavailableReason
-                            : 'Heading along the road route toward your stop'}
+                            : 'Heading along the road route toward your pickup'}
                         </div>
                       </div>
                     </div>
 
                     <div className="text-right shrink-0">
                       <div className="text-xl font-black text-emerald-800">
-                        {activeTrip.liveTracking.etaMinutes != null
+                        {activeTrip.pickupStatusCode === 'arrived_at_pickup'
+                          ? 'Arrived'
+                          : activeTrip.liveTracking.etaMinutes != null
                           ? `~${activeTrip.liveTracking.etaMinutes} mins`
                           : 'ETA unavailable'}
                       </div>
@@ -1271,18 +1294,44 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-start gap-3 text-xs text-slate-700">
-                    <AlertCircle className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
-                    <div>
-                      <strong className="font-bold block text-slate-900">
-                        {activeTrip.pickupStatusCode === 'completed'
-                          ? 'Trip Completed'
-                          : 'Live driver location not active yet'}
-                      </strong>
-                      {activeTrip.pickupStatusCode === 'completed'
-                        ? `Your scheduled ${activeTrip.timing} ride has been marked completed.`
-                        : `Your assigned driver is scheduled for ${activeTrip.timing}. Live van marker and ETA will appear automatically once your driver starts live GPS sharing.`}
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-start justify-between gap-3 text-xs text-slate-700">
+                    <div className="flex items-start gap-3">
+                      <AlertCircle className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
+                      <div>
+                        <strong className="font-bold block text-slate-900">
+                          {activeTrip.pickupStatusCode === 'completed'
+                            ? 'Trip Completed'
+                            : activeTrip.pickupStatusCode === 'arrived_at_pickup'
+                            ? 'Driver has arrived at your pickup'
+                            : activeTrip.pickupStatusCode === 'picked_up'
+                            ? 'Picked Up'
+                            : activeTrip.pickupStatusCode === 'ride_in_progress'
+                            ? 'Ride in Progress'
+                            : activeTrip.pickupStatusCode === 'picking_up_other'
+                            ? 'Driver is picking up another student'
+                            : activeTrip.pickupStatusCode === 'approaching_pickup'
+                            ? 'Driver is approaching your pickup'
+                            : 'Driver Assigned • Live GPS offline'}
+                        </strong>
+                        <p className="mt-0.5 text-slate-600">
+                          {activeTrip.pickupStatusCode === 'completed'
+                            ? `Your scheduled ${activeTrip.timing} ride has been marked completed.`
+                            : activeTrip.pickupStatusCode === 'picking_up_other'
+                            ? `Scheduled pickup: ${activeTrip.scheduledPickupTime || selectedPickupTiming}. Live ETA unavailable until driver GPS is active.`
+                            : activeTrip.pickupStatusCode === 'arrived_at_pickup'
+                            ? 'Please meet your driver at your confirmed pickup location.'
+                            : activeTrip.pickupStatusCode === 'picked_up'
+                            ? 'You are on board your assigned van.'
+                            : `Scheduled pickup: ${activeTrip.scheduledPickupTime || selectedPickupTiming}. Live van marker and ETA will appear once your driver shares live GPS.`}
+                        </p>
+                      </div>
                     </div>
+                    {activeTrip.scheduledPickupTime && activeTrip.pickupStatusCode !== 'completed' && (
+                      <div className="text-right shrink-0">
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Est. Pickup</div>
+                        <div className="text-sm font-extrabold text-slate-800">{activeTrip.scheduledPickupTime}</div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

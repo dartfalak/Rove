@@ -36,6 +36,7 @@ interface TransportationMapProps {
   showRouteLine?: boolean;
   className?: string;
   interactive?: boolean;
+  scrollWheelZoom?: boolean;
   isActiveRide?: boolean;
   emptyMessage?: string;
   pickupLegendLabel?: string;
@@ -53,6 +54,7 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
   showRouteLine = true,
   className = 'h-96 w-full rounded-2xl overflow-hidden shadow-sm border border-slate-200 relative',
   interactive = true,
+  scrollWheelZoom = false,
   isActiveRide = true,
   emptyMessage = 'No active ride scheduled for this date. Book your daily ride above to view your confirmed pickup location, road route, and real-time assigned driver tracking.',
   pickupLegendLabel = 'Pickup',
@@ -90,7 +92,7 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
         zoomControl: false,
         dragging: interactive,
         touchZoom: interactive,
-        scrollWheelZoom: interactive,
+        scrollWheelZoom: interactive && scrollWheelZoom,
         attributionControl: true,
       });
 
@@ -322,7 +324,7 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
   const hasCampusMarker = markers.some((m) => m.type === 'campus');
 
   return (
-    <div className={className}>
+    <div className={`${className} relative isolate z-0`}>
       {/* Interactive Map DOM Container (Mounted Unconditionally for Leaflet) */}
       <div ref={mapContainerRef} className="w-full h-full min-h-[340px]" />
 

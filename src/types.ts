@@ -96,6 +96,7 @@ export interface AssignedTrip {
   totalStops?: number;
   pickupStatusCode?: string;
   pickupStatusLabel?: string;
+  scheduledPickupTime?: string;
   sharedRoutePoints?: [number, number][];
   routeInfo?: SharedRouteInfo | null;
   routeAvailable?: boolean;
@@ -140,6 +141,8 @@ export interface TripStop {
     lng?: number;
     isLocationConfirmed?: boolean;
     classStartTime?: string;
+    pickupTiming?: string;
+    dropoffTiming?: string;
   };
 }
 

@@ -70,6 +70,8 @@ export interface LiveTrackingInfo {
   heading?: number;
   speed?: number;
   isSharing: boolean;
+  gpsMode?: 'pickup' | 'dropoff' | null;
+  gpsStatus?: 'active' | 'paused' | 'stopped';
   lastAddress?: string;
   updatedAt?: string;
   etaMinutes?: number | null;
@@ -92,6 +94,7 @@ export interface AssignedTrip {
   status: 'scheduled' | 'on_the_way' | 'completed' | 'cancelled';
   stopOrder: number;
   assignmentStatus?: string;
+  droppedAt?: string | null;
   stopsAheadCount?: number;
   totalStops?: number;
   pickupStatusCode?: string;
@@ -105,13 +108,9 @@ export interface AssignedTrip {
     id: number;
     name: string;
     phone: string;
-    license: string;
   };
   vehicle: {
-    model: string;
     regNumber: string;
-    color: string;
-    capacity: number;
   } | null;
   liveTracking: LiveTrackingInfo | null;
 }
@@ -121,6 +120,9 @@ export interface TripStop {
   scheduleId?: number;
   stopOrder: number;
   status: string;
+  droppedAt?: string | null;
+  destinationVerified?: boolean;
+  autoDropoffUnavailableReason?: string | null;
   etaMinutes?: number | null;
   distanceKm?: number | null;
   etaUnavailableReason?: string | null;

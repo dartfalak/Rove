@@ -4,6 +4,11 @@ import { calculateDistanceKm } from './assignmentAlgorithm.ts';
 import { computeMultiStopRoute, MultiStopRouteResult } from './routeService.ts';
 
 export const LIVE_GPS_FRESHNESS_MS = 5 * 60 * 1000; // 5 minutes
+export const DROPOFF_GEOFENCE_METERS = Math.max(
+  30,
+  Number(process.env.DROPOFF_GEOFENCE_METERS || 150)
+);
+export const DROPOFF_GEOFENCE_KM = DROPOFF_GEOFENCE_METERS / 1000;
 const BOARDING_BUFFER_MINS_PER_STOP = 1;
 
 export type PickupStatusCode =
@@ -15,6 +20,7 @@ export type PickupStatusCode =
   | 'arrived_at_pickup'
   | 'picked_up'
   | 'ride_in_progress'
+  | 'dropped_off'
   | 'completed'
   | 'cancelled';
 
@@ -407,12 +413,13 @@ function deriveStudentPickupStatus(input: {
   if (tripStatus === 'cancelled' || assignmentStatus === 'cancelled') {
     return { code: 'cancelled', label: 'Cancelled' };
   }
-  if (tripStatus === 'completed' || assignmentStatus === 'dropped') {
+  if (assignmentStatus === 'dropped') {
+    return { code: 'dropped_off', label: 'Dropped Off' };
+  }
+  if (tripStatus === 'completed') {
     return { code: 'completed', label: 'Completed' };
   }
   if (assignmentStatus === 'picked_up') {
-    // Transition from "Picked Up" to "Ride in Progress" once the van moves away from the pickup spot
-    // or all pickups are finished and the van is actively travelling to the destination.
     const movedAwayFromPickup =
       isDriverLive && directDistanceToStopKm !== null && directDistanceToStopKm > ARRIVAL_PROXIMITY_KM;
     if (movedAwayFromPickup || (remainingStopsCount === 0 && isDriverLive && tripStatus === 'on_the_way')) {
@@ -421,11 +428,11 @@ function deriveStudentPickupStatus(input: {
     return { code: 'picked_up', label: 'Picked Up' };
   }
 
-  if (assignmentStatus === 'arrived') {
-    return { code: 'arrived_at_pickup', label: 'Driver has arrived at your pickup' };
+  if (assignmentStatus === 'approaching') {
+    return { code: 'approaching_pickup', label: 'Driver is Approaching' };
   }
 
-  const tripActive = tripStatus === 'on_the_way' || isDriverLive || assignmentStatus === 'approaching';
+  const tripActive = tripStatus === 'on_the_way' || isDriverLive;
   if (!tripActive) {
     return { code: 'driver_assigned', label: 'Driver Assigned' };
   }
@@ -434,10 +441,9 @@ function deriveStudentPickupStatus(input: {
     return { code: 'picking_up_other', label: 'Driver is picking up another student' };
   }
 
-  // Next stop on route: check physical GPS arrival proximity first
   if (isDriverLive && directDistanceToStopKm !== null && directDistanceToStopKm <= ARRIVAL_PROXIMITY_KM) {
-    return { code: 'arrived_at_pickup', label: 'Driver has arrived at your pickup' };
+    return { code: 'approaching_pickup', label: 'Driver is Approaching' };
   }
 
-  return { code: 'approaching_pickup', label: 'Driver is approaching your pickup' };
+  return { code: 'approaching_pickup', label: 'Driver is Approaching' };
 }

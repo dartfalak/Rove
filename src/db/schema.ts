@@ -125,7 +125,8 @@ export const driverAssignments = pgTable('driver_assignments', {
     .references(() => studentProfiles.id, { onDelete: 'cascade' })
     .notNull(),
   stopOrder: integer('stop_order').notNull().default(1),
-  status: text('status').notNull().default('assigned'), // 'assigned' | 'picked_up' | 'dropped' | 'cancelled'
+  status: text('status').notNull().default('assigned'), // 'assigned' | 'accepted' | 'approaching' | 'dropped' | 'cancelled'
+  droppedAt: timestamp('dropped_at'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -141,6 +142,7 @@ export const driverLocations = pgTable('driver_locations', {
   heading: doublePrecision('heading').default(0),
   speed: doublePrecision('speed').default(0),
   isSharing: boolean('is_sharing').notNull().default(false),
+  gpsMode: text('gps_mode'), // 'pickup' | 'dropoff' | null
   activeTripId: integer('active_trip_id').references(() => trips.id, { onDelete: 'set null' }),
   lastAddress: text('last_address').default(''),
   updatedAt: timestamp('updated_at').defaultNow(),

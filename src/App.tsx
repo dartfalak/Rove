@@ -13,6 +13,8 @@ import { StudentDashboard } from './components/StudentDashboard.tsx';
 import { DriverDashboard } from './components/DriverDashboard.tsx';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { SignOutConfirmModal } from './components/SignOutConfirmModal.tsx';
+import { formatDisplayEmail, formatDisplayName } from './utils/formatters.ts';
+import { driverGpsSession } from './utils/gpsSession.ts';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -28,6 +30,7 @@ export default function App() {
       localStorage.getItem('rove_auth_token') ||
       localStorage.getItem('uniride_auth_token');
     if (!token) {
+      await driverGpsSession.stopOnLogout();
       setCurrentUser(null);
       setLoading(false);
       return;
@@ -42,9 +45,11 @@ export default function App() {
 
       if (res.ok) {
         const data = await res.json();
+        driverGpsSession.resetAuthLock();
         setCurrentUser(data.user);
       } else {
-        // Token expired or invalid
+        // Token expired or invalid — stop any active GPS watcher
+        await driverGpsSession.stopOnLogout();
         localStorage.removeItem('rove_auth_token');
         localStorage.removeItem('uniride_auth_token');
         setAuthToken(null);
@@ -65,6 +70,7 @@ export default function App() {
   const handleAuthSuccess = (token: string, user: User) => {
     localStorage.setItem('rove_auth_token', token);
     localStorage.removeItem('uniride_auth_token');
+    driverGpsSession.resetAuthLock();
     setAuthToken(token);
     setCurrentUser(user);
   };
@@ -75,12 +81,21 @@ export default function App() {
     setShowLogoutConfirm(true);
   };
 
-  const confirmLogout = () => {
+  const confirmLogout = async () => {
     setShowLogoutConfirm(false);
+    const logoutUid = currentUser?.role === 'driver' ? currentUser.uid : undefined;
+    const capturedToken =
+      localStorage.getItem('rove_auth_token') ||
+      localStorage.getItem('uniride_auth_token') ||
+      authToken ||
+      undefined;
+
     localStorage.removeItem('rove_auth_token');
     localStorage.removeItem('uniride_auth_token');
     setAuthToken(null);
     setCurrentUser(null);
+
+    await driverGpsSession.stopOnLogout(logoutUid, capturedToken);
   };
 
   if (loading) {
@@ -144,8 +159,12 @@ export default function App() {
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-2.5 text-right">
               <div className="hidden sm:block">
-                <div className="text-xs font-bold text-white">{currentUser.fullName}</div>
-                <div className="text-[10px] text-slate-400 capitalize">{currentUser.email}</div>
+                <div className="text-xs font-bold text-white">
+                  {formatDisplayName(currentUser.fullName)}
+                </div>
+                <div className="text-[10px] text-slate-400 lowercase">
+                  {formatDisplayEmail(currentUser.email)}
+                </div>
               </div>
               <div
                 className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shadow-sm ${

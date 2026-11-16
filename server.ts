@@ -26,6 +26,7 @@ import {
 } from './src/middleware/auth.ts';
 import { seedDatabaseIfEmpty } from './src/db/seed.ts';
 import {
+  calculateDistanceKm,
   runIntelligentAssignment,
   UNIVERSITY_COORDS,
 } from './src/server/assignmentAlgorithm.ts';
@@ -39,6 +40,7 @@ import { reverseGeocode, searchLocations } from './src/server/locationService.ts
 import { computeRoute } from './src/server/routeService.ts';
 import {
   buildSharedTripRoute,
+  DROPOFF_GEOFENCE_METERS,
   isDriverLocationLiveAndFresh,
   optimizeStopSequence,
   StopRecordForRoute,
@@ -270,6 +272,37 @@ app.get('/api/auth/me', authenticateUser, async (req: AuthRequest, res) => {
   } catch (err: any) {
     console.error('Error fetching current user:', err);
     res.status(500).json({ error: 'Failed to retrieve profile' });
+  }
+});
+
+// Explicit user logout: if driver, immediately terminate any active GPS sharing session
+app.post('/api/auth/logout', authenticateUser, async (req: AuthRequest, res) => {
+  try {
+    const user = req.user!;
+    if (user.role === 'driver') {
+      const driverRows = await db
+        .select()
+        .from(driverProfiles)
+        .where(eq(driverProfiles.userId, user.id));
+      if (driverRows[0]) {
+        await db
+          .update(driverLocations)
+          .set({
+            isSharing: false,
+            gpsMode: null,
+            activeTripId: null,
+            speed: 0,
+            lastAddress: '',
+            updatedAt: new Date(),
+          })
+          .where(eq(driverLocations.driverId, driverRows[0].id));
+        await broadcastDriverTripsSync(driverRows[0].id, user.id, 'driver:logout_gps_stopped');
+      }
+    }
+    res.json({ success: true, message: 'Signed out cleanly.' });
+  } catch (err: any) {
+    console.error('Logout error:', err);
+    res.status(500).json({ error: 'Failed to complete sign out' });
   }
 });
 
@@ -719,12 +752,35 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
     const currentSchedule = scheduleRecords[0] || null;
 
     // Also get all scheduled dates for this student (history / upcoming)
-    const allStudentRides = await db
+    const rawStudentRides = await db
       .select()
       .from(dailySchedules)
       .where(eq(dailySchedules.studentId, student.id))
       .orderBy(desc(dailySchedules.scheduleDate))
       .limit(10);
+
+    const rideIds = rawStudentRides.map((r) => r.id);
+    const completedRideIds = new Set<number>();
+    if (rideIds.length > 0) {
+      const rideAssignments = await db
+        .select({
+          scheduleId: driverAssignments.scheduleId,
+          assignmentStatus: driverAssignments.status,
+          tripStatus: trips.status,
+        })
+        .from(driverAssignments)
+        .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+        .where(inArray(driverAssignments.scheduleId, rideIds));
+      for (const ra of rideAssignments) {
+        if (ra.tripStatus === 'completed' || ra.assignmentStatus === 'dropped') {
+          completedRideIds.add(ra.scheduleId);
+        }
+      }
+    }
+    const allStudentRides = rawStudentRides.map((r) => ({
+      ...r,
+      isCompleted: completedRideIds.has(r.id),
+    }));
 
     let assignedPickupTrip: any = null;
     let assignedDropoffTrip: any = null;
@@ -788,16 +844,24 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
           driverLocation: effectiveDriverLocation,
         });
 
-        // If driver location in DB is flagged sharing but genuinely stale (>5 min), clear stale flag cleanly
+        // Clear stale isSharing flag only if abandoned beyond freshness threshold
         if (item.driverLocation?.isSharing && !isDriverLocationLiveAndFresh(item.driverLocation)) {
           await db
             .update(driverLocations)
-            .set({ isSharing: false, speed: 0, lastAddress: '' })
+            .set({ isSharing: false, gpsMode: null, activeTripId: null, speed: 0, lastAddress: '' })
             .where(eq(driverLocations.id, item.driverLocation.id));
         }
 
         const evalForStudent = summary.stopEvaluations.get(item.assignment.id);
         const isLive = summary.isDriverLive && item.driverLocation;
+        const gpsAgeMs = item.driverLocation?.updatedAt
+          ? Date.now() - new Date(item.driverLocation.updatedAt).getTime()
+          : Infinity;
+        const gpsStatus = isLive
+          ? gpsAgeMs > 60_000
+            ? 'paused'
+            : 'active'
+          : 'stopped';
 
         const formattedTrip = {
           tripId: item.trip.id,
@@ -806,6 +870,7 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
           status: item.trip.status,
           stopOrder: item.assignment.stopOrder,
           assignmentStatus: item.assignment.status,
+          droppedAt: item.assignment.droppedAt ? item.assignment.droppedAt.toISOString() : null,
           stopsAheadCount: evalForStudent?.stopsAheadCount ?? 0,
           totalStops: evalForStudent?.totalStops ?? 1,
           pickupStatusCode: evalForStudent?.pickupStatusCode ?? 'driver_assigned',
@@ -815,18 +880,15 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
           routeInfo: summary.routeInfo,
           routeAvailable: summary.routeAvailable,
           routeUnavailableReason: summary.routeUnavailableReason,
+          // Student-facing driver details strictly limited to Name, Phone Number, and Vehicle Plate
           driver: {
             id: item.driver.id,
             name: item.driverUser.fullName,
-            phone: item.driver.phone,
-            license: item.driver.licenseNumber,
+            phone: item.driver.phone || item.driverUser.phone || '',
           },
-          vehicle: item.vehicle
+          vehicle: item.vehicle?.registrationNumber?.trim()
             ? {
-                model: item.vehicle.model,
-                regNumber: item.vehicle.registrationNumber,
-                color: item.vehicle.color,
-                capacity: item.vehicle.capacity,
+                regNumber: item.vehicle.registrationNumber.trim(),
               }
             : null,
           // Strictly only expose live van coordinates when the driver is genuinely connected & actively sharing
@@ -837,6 +899,8 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
                 heading: item.driverLocation.heading,
                 speed: item.driverLocation.speed,
                 isSharing: true,
+                gpsMode: (item.driverLocation.gpsMode as 'pickup' | 'dropoff' | null) || null,
+                gpsStatus,
                 lastAddress: item.driverLocation.lastAddress,
                 updatedAt: item.driverLocation.updatedAt,
                 etaMinutes: evalForStudent?.etaMinutes ?? null,
@@ -1086,11 +1150,15 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
   }
 });
 
-// Student Cancel Ride
+// Student Cancel / Delete Booking (enforces ownership, preserves completed history, updates drivers via WS)
 app.delete('/api/student/ride/:id', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
     const scheduleId = Number(req.params.id);
+
+    if (!scheduleId || isNaN(scheduleId)) {
+      return res.status(400).json({ error: 'Invalid booking ID.' });
+    }
 
     const studentRecord = await db
       .select()
@@ -1098,23 +1166,98 @@ app.delete('/api/student/ride/:id', authenticateUser, requireStudent, async (req
       .where(eq(studentProfiles.userId, user.id));
 
     if (studentRecord.length === 0) {
-      return res.status(404).json({ error: 'Student not found.' });
+      return res.status(404).json({ error: 'Student profile not found.' });
+    }
+    const student = studentRecord[0];
+
+    const schedRows = await db
+      .select()
+      .from(dailySchedules)
+      .where(eq(dailySchedules.id, scheduleId));
+
+    if (schedRows.length === 0) {
+      return res.status(404).json({ error: 'Booking not found.' });
+    }
+    const sched = schedRows[0];
+
+    if (sched.studentId !== student.id) {
+      return res.status(403).json({
+        error: 'You are not authorized to delete another student’s booking.',
+      });
     }
 
-    // Delete schedule
+    // Protect completed ride history
+    const linkedAssignments = await db
+      .select({
+        assignment: driverAssignments,
+        trip: trips,
+        driverUserId: driverProfiles.userId,
+      })
+      .from(driverAssignments)
+      .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+      .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
+      .where(eq(driverAssignments.scheduleId, sched.id));
+
+    const hasCompletedHistory = linkedAssignments.some(
+      (la) => la.trip.status === 'completed' || la.assignment.status === 'dropped'
+    );
+    if (hasCompletedHistory) {
+      return res.status(409).json({
+        error: 'Completed rides cannot be deleted from your ride history.',
+      });
+    }
+
+    const affectedTripIds = Array.from(new Set(linkedAssignments.map((la) => la.trip.id)));
+    const affectedDriverUserIds = Array.from(new Set(linkedAssignments.map((la) => la.driverUserId)));
+
+    // Delete student's uncompleted booking (cascades driver_assignments)
     await db
       .delete(dailySchedules)
-      .where(
-        and(
-          eq(dailySchedules.id, scheduleId),
-          eq(dailySchedules.studentId, studentRecord[0].id)
-        )
-      );
+      .where(and(eq(dailySchedules.id, sched.id), eq(dailySchedules.studentId, student.id)));
 
-    res.json({ message: 'Ride cancelled successfully.' });
+    // Clean up any uncompleted trips that no longer have any remaining students
+    for (const tid of affectedTripIds) {
+      const remaining = await db
+        .select({ id: driverAssignments.id })
+        .from(driverAssignments)
+        .where(eq(driverAssignments.tripId, tid));
+      if (remaining.length === 0) {
+        await db
+          .update(driverLocations)
+          .set({ activeTripId: null, gpsMode: null, isSharing: false, speed: 0, lastAddress: '' })
+          .where(eq(driverLocations.activeTripId, tid));
+        await db
+          .delete(trips)
+          .where(and(eq(trips.id, tid), ne(trips.status, 'completed')));
+      }
+    }
+
+    // Notify assigned driver(s), all drivers (incoming requests), and this student in real time
+    if (affectedDriverUserIds.length > 0) {
+      notifyUserIds(affectedDriverUserIds, {
+        type: 'sync:refresh',
+        reason: 'ride:deleted',
+        scheduleId: sched.id,
+        timestamp: Date.now(),
+      });
+    }
+    notifyUserIds([user.id], {
+      type: 'sync:refresh',
+      reason: 'ride:deleted',
+      scheduleId: sched.id,
+      timestamp: Date.now(),
+    });
+    await broadcastAllDriversIncomingSync('ride:deleted');
+
+    res.json({
+      success: true,
+      deletedScheduleId: sched.id,
+      scheduleDate: sched.scheduleDate,
+      message: 'Booking deleted successfully and removed from active schedules.',
+    });
   } catch (err: any) {
     console.error('Cancel ride error:', err);
-    res.status(500).json({ error: 'Failed to cancel ride' });
+    res.status(500).json({ error: 'Failed to delete booking.' });
   }
 });
 
@@ -1400,11 +1543,11 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
     const { driver, vehicle, location } = driverRecord[0];
     const isDriverLive = isDriverLocationLiveAndFresh(location);
 
-    // Clear stale isSharing flag if driver stopped sending GPS > 5 minutes ago
+    // Clear stale isSharing flag only if abandoned beyond freshness threshold
     if (location?.isSharing && !isDriverLive) {
       await db
         .update(driverLocations)
-        .set({ isSharing: false, speed: 0, lastAddress: '' })
+        .set({ isSharing: false, gpsMode: null, activeTripId: null, speed: 0, lastAddress: '' })
         .where(eq(driverLocations.id, location.id));
     }
 
@@ -1467,11 +1610,34 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
         routeUnavailableReason: summary.routeUnavailableReason,
         stops: stops.map((s) => {
           const ev = summary.stopEvaluations.get(s.assignment.id);
+          const targetLat = trip.tripType === 'dropoff' ? s.schedule.pickupLat : s.schedule.destinationLat;
+          const targetLng = trip.tripType === 'dropoff' ? s.schedule.pickupLng : s.schedule.destinationLng;
+          const destinationVerified =
+            typeof targetLat === 'number' &&
+            typeof targetLng === 'number' &&
+            !isNaN(targetLat) &&
+            !isNaN(targetLng) &&
+            targetLat !== 0 &&
+            targetLng !== 0 &&
+            isLocationInPakistan(targetLat, targetLng);
+
+          const autoDropoffUnavailableReason =
+            s.assignment.status === 'dropped'
+              ? null
+              : !destinationVerified
+              ? 'Destination coordinates could not be verified — automatic drop-off disabled'
+              : !isDriverLive
+              ? 'Live driver GPS required for automatic destination drop-off'
+              : null;
+
           return {
             assignmentId: s.assignment.id,
             scheduleId: s.schedule.id,
             stopOrder: s.assignment.stopOrder,
             status: s.assignment.status,
+            droppedAt: s.assignment.droppedAt ? s.assignment.droppedAt.toISOString() : null,
+            destinationVerified,
+            autoDropoffUnavailableReason,
             etaMinutes: ev?.etaMinutes ?? null,
             distanceKm: ev?.distanceKm ?? null,
             etaUnavailableReason: ev?.etaUnavailableReason ?? null,
@@ -1540,6 +1706,14 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
     }
 
     const filteredIncoming = incomingRequests.filter((r) => !acceptedScheduleIds.has(r.schedule.id));
+    const driverLocAgeMs = location?.updatedAt
+      ? Date.now() - new Date(location.updatedAt).getTime()
+      : Infinity;
+    const driverGpsStatus = isDriverLive
+      ? driverLocAgeMs > 60_000
+        ? 'paused'
+        : 'active'
+      : 'stopped';
 
     res.json({
       driver,
@@ -1548,6 +1722,8 @@ app.get('/api/driver/dashboard', authenticateUser, requireDriver, async (req: Au
         ? {
             ...location,
             isSharing: isDriverLive,
+            gpsMode: isDriverLive ? location.gpsMode || null : null,
+            gpsStatus: driverGpsStatus,
           }
         : null,
       trips: tripsWithStudents,
@@ -1953,7 +2129,139 @@ app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req:
   }
 });
 
-// Driver Start Trip (transitions scheduled -> on_the_way)
+// Helper: Automatic GPS geofence drop-off evaluation using genuine driver coordinates
+async function processAutomaticGeofenceDropoffs(
+  driverId: number,
+  driverUserId: number,
+  gpsLat: number,
+  gpsLng: number,
+  gpsMode: 'pickup' | 'dropoff' | null,
+  activeTripId: number | null
+): Promise<{
+  autoDroppedStops: Array<{ assignmentId: number; tripId: number; droppedAt: string }>;
+  autoCompletedTripIds: number[];
+}> {
+  const autoDroppedStops: Array<{ assignmentId: number; tripId: number; droppedAt: string }> = [];
+  const autoCompletedTripIds: number[] = [];
+
+  if (!gpsMode || !isLocationInPakistan(gpsLat, gpsLng)) {
+    return { autoDroppedStops, autoCompletedTripIds };
+  }
+
+  // Only inspect active, uncompleted trips matching the active GPS mode (or activeTripId) for this driver
+  const candidateRows = await db
+    .select({
+      assignment: driverAssignments,
+      trip: trips,
+      schedule: dailySchedules,
+    })
+    .from(driverAssignments)
+    .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+    .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
+    .where(
+      and(
+        eq(trips.driverId, driverId),
+        eq(trips.tripType, gpsMode),
+        ne(trips.status, 'completed'),
+        ne(trips.status, 'cancelled'),
+        ne(driverAssignments.status, 'dropped'),
+        ne(driverAssignments.status, 'cancelled')
+      )
+    );
+
+  const affectedTrips = new Set<number>();
+
+  for (const row of candidateRows) {
+    // If driver locked onto a specific activeTripId for this mode, ensure match
+    if (activeTripId && row.trip.id !== activeTripId && row.trip.status !== 'on_the_way') {
+      continue;
+    }
+
+    // Verify destination coordinates belong to this student & schedule for the active leg
+    const destLat = gpsMode === 'dropoff' ? row.schedule.pickupLat : row.schedule.destinationLat;
+    const destLng = gpsMode === 'dropoff' ? row.schedule.pickupLng : row.schedule.destinationLng;
+    const destAddr =
+      gpsMode === 'dropoff' ? row.schedule.pickupAddress : row.schedule.destinationAddress;
+
+    if (
+      typeof destLat !== 'number' ||
+      typeof destLng !== 'number' ||
+      isNaN(destLat) ||
+      isNaN(destLng) ||
+      destLat === 0 ||
+      destLng === 0 ||
+      !destAddr?.trim() ||
+      !isLocationInPakistan(destLat, destLng)
+    ) {
+      // Destination cannot be verified — never falsely mark dropped off
+      continue;
+    }
+
+    const distanceMeters = calculateDistanceKm(gpsLat, gpsLng, destLat, destLng) * 1000;
+    if (distanceMeters <= DROPOFF_GEOFENCE_METERS) {
+      const nowTs = new Date();
+      const [droppedRow] = await db
+        .update(driverAssignments)
+        .set({
+          status: 'dropped',
+          droppedAt: nowTs,
+        })
+        .where(
+          and(
+            eq(driverAssignments.id, row.assignment.id),
+            ne(driverAssignments.status, 'dropped'),
+            ne(driverAssignments.status, 'cancelled')
+          )
+        )
+        .returning();
+
+      if (droppedRow) {
+        autoDroppedStops.push({
+          assignmentId: droppedRow.id,
+          tripId: row.trip.id,
+          droppedAt: nowTs.toISOString(),
+        });
+        affectedTrips.add(row.trip.id);
+      }
+    }
+  }
+
+  for (const tid of affectedTrips) {
+    const remainingUndropped = await db
+      .select({ id: driverAssignments.id })
+      .from(driverAssignments)
+      .where(
+        and(
+          eq(driverAssignments.tripId, tid),
+          ne(driverAssignments.status, 'dropped'),
+          ne(driverAssignments.status, 'cancelled')
+        )
+      );
+
+    if (remainingUndropped.length === 0) {
+      await db
+        .update(trips)
+        .set({ status: 'completed', completedAt: new Date() })
+        .where(and(eq(trips.id, tid), ne(trips.status, 'completed')));
+      autoCompletedTripIds.push(tid);
+
+      // Release active GPS mode lock once its trip is completely dropped off
+      await db
+        .update(driverLocations)
+        .set({ isSharing: false, gpsMode: null, activeTripId: null, speed: 0, lastAddress: '' })
+        .where(and(eq(driverLocations.driverId, driverId), eq(driverLocations.activeTripId, tid)));
+    }
+    await broadcastTripSync(tid, 'assignment:auto_dropped_off');
+  }
+
+  if (autoDroppedStops.length > 0 && affectedTrips.size === 0) {
+    await broadcastDriverTripsSync(driverId, driverUserId, 'assignment:auto_dropped_off');
+  }
+
+  return { autoDroppedStops, autoCompletedTripIds };
+}
+
+// Driver Start Trip (transitions scheduled -> on_the_way; enforces mutually exclusive GPS mode)
 app.post('/api/driver/trips/:tripId/start', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
@@ -1984,6 +2292,20 @@ app.post('/api/driver/trips/:tripId/start', authenticateUser, requireDriver, asy
       return res.status(409).json({ error: 'Trip is already in progress.' });
     }
 
+    // Check mutually exclusive GPS mode before starting opposite leg
+    const locRows = await db
+      .select()
+      .from(driverLocations)
+      .where(eq(driverLocations.driverId, driver.id));
+    const loc = locRows[0];
+    if (loc && isDriverLocationLiveAndFresh(loc) && loc.gpsMode && loc.gpsMode !== trip.tripType) {
+      const activeLabel = loc.gpsMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS';
+      const targetLabel = trip.tripType === 'pickup' ? 'Pickup' : 'Drop-Off';
+      return res.status(409).json({
+        error: `${activeLabel} is currently active. Stop or complete ${activeLabel} before starting the ${targetLabel} route.`,
+      });
+    }
+
     const [updated] = await db
       .update(trips)
       .set({ status: 'on_the_way', startedAt: new Date() })
@@ -2008,15 +2330,17 @@ app.post('/api/driver/trips/:tripId/start', authenticateUser, requireDriver, asy
   }
 });
 
-// Driver Update Individual Stop Status (approaching -> picked_up -> dropped)
+// Driver Update Individual Stop Status (manual button restricted strictly to 'approaching'; drop-off is automatic via GPS geofence)
 app.post('/api/driver/assignments/:assignmentId/status', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
     const assignmentId = Number(req.params.assignmentId);
     const { status } = req.body as { status?: string };
 
-    if (!status || !['approaching', 'arrived', 'picked_up', 'dropped'].includes(status)) {
-      return res.status(400).json({ error: 'Valid stop status (approaching, arrived, picked_up, dropped) is required.' });
+    if (status !== 'approaching') {
+      return res.status(400).json({
+        error: 'Only Approaching can be activated manually. Student drop-off is detected automatically via live GPS.',
+      });
     }
 
     const driverRecord = await db
@@ -2048,35 +2372,28 @@ app.post('/api/driver/assignments/:assignmentId/status', authenticateUser, requi
     if (trip.status === 'completed' || trip.status === 'cancelled') {
       return res.status(409).json({ error: `Cannot update stop because trip is already ${trip.status}.` });
     }
-    if (assignment.status === status) {
-      return res.status(409).json({ error: `Stop is already marked as ${status.replace('_', ' ')}.` });
+    if (assignment.status === 'approaching') {
+      return res.status(409).json({ error: 'Approaching is already active for this student.' });
+    }
+    if (assignment.status === 'dropped') {
+      return res.status(409).json({ error: 'Student has already been marked Dropped Off.' });
     }
 
-    // Validate sequential state transitions to prevent conflicting states
-    if ((status === 'approaching' || status === 'arrived') && (assignment.status === 'picked_up' || assignment.status === 'dropped')) {
-      return res.status(409).json({ error: 'Cannot mark as approaching or arrived after student has already been collected.' });
-    }
-    if (status === 'picked_up' && assignment.status === 'dropped') {
-      return res.status(409).json({ error: 'Student has already been dropped off.' });
-    }
-
-    // Ensure only one stop on this trip is actively approaching/arrived at a time
-    if (status === 'approaching' || status === 'arrived') {
-      await db
-        .update(driverAssignments)
-        .set({ status: 'accepted' })
-        .where(
-          and(
-            eq(driverAssignments.tripId, trip.id),
-            ne(driverAssignments.id, assignment.id),
-            or(eq(driverAssignments.status, 'approaching'), eq(driverAssignments.status, 'arrived'))
-          )
-        );
-    }
+    // Ensure only one stop on this trip is actively approaching at a time
+    await db
+      .update(driverAssignments)
+      .set({ status: 'accepted' })
+      .where(
+        and(
+          eq(driverAssignments.tripId, trip.id),
+          ne(driverAssignments.id, assignment.id),
+          or(eq(driverAssignments.status, 'approaching'), eq(driverAssignments.status, 'arrived'))
+        )
+      );
 
     const [updatedAssignment] = await db
       .update(driverAssignments)
-      .set({ status })
+      .set({ status: 'approaching' })
       .where(and(eq(driverAssignments.id, assignment.id), eq(driverAssignments.status, assignment.status)))
       .returning();
 
@@ -2084,7 +2401,7 @@ app.post('/api/driver/assignments/:assignmentId/status', authenticateUser, requi
       return res.status(409).json({ error: 'Conflicting stop update detected. Please refresh.' });
     }
 
-    // Ensure trip is marked on_the_way once driver starts updating stops
+    // Ensure trip is marked on_the_way once driver starts approaching a student
     if (trip.status === 'scheduled') {
       await db
         .update(trips)
@@ -2092,18 +2409,11 @@ app.post('/api/driver/assignments/:assignmentId/status', authenticateUser, requi
         .where(eq(trips.id, trip.id));
     }
 
-    await broadcastTripSync(trip.id, `stop:${status}`);
+    await broadcastTripSync(trip.id, 'stop:approaching');
 
     res.json({
       success: true,
-      message:
-        status === 'approaching'
-          ? 'Student notified that you are approaching their pickup.'
-          : status === 'arrived'
-          ? 'Student notified that you have arrived at their pickup.'
-          : status === 'picked_up'
-          ? 'Student marked as picked up. Route & ETAs updated.'
-          : 'Student marked as dropped off.',
+      message: 'Driver is Approaching notification sent to student.',
       assignment: updatedAssignment,
     });
   } catch (err: any) {
@@ -2143,10 +2453,10 @@ app.post('/api/driver/trips/:tripId/complete', authenticateUser, requireDriver, 
       return res.status(409).json({ error: 'Cannot complete a cancelled trip.' });
     }
 
-    // Mark remaining non-cancelled stops on this trip as dropped
+    // Mark remaining non-cancelled stops on this trip as dropped with recorded timestamp
     await db
       .update(driverAssignments)
-      .set({ status: 'dropped' })
+      .set({ status: 'dropped', droppedAt: new Date() })
       .where(
         and(
           eq(driverAssignments.tripId, trip.id),
@@ -2166,6 +2476,17 @@ app.post('/api/driver/trips/:tripId/complete', authenticateUser, requireDriver, 
       .where(eq(trips.id, trip.id))
       .returning();
 
+    // Release active GPS mode if it belonged to this trip / tripType
+    await db
+      .update(driverLocations)
+      .set({ isSharing: false, gpsMode: null, activeTripId: null, speed: 0, lastAddress: '' })
+      .where(
+        and(
+          eq(driverLocations.driverId, driver.id),
+          or(eq(driverLocations.activeTripId, trip.id), eq(driverLocations.gpsMode, trip.tripType))
+        )
+      );
+
     await broadcastTripSync(trip.id, 'trip:completed');
 
     res.json({ success: true, message: 'Trip completed! All assigned students notified.', trip: updated });
@@ -2175,11 +2496,11 @@ app.post('/api/driver/trips/:tripId/complete', authenticateUser, requireDriver, 
   }
 });
 
-// Toggle driver live GPS location sharing (uses real GPS coordinates only)
+// Toggle driver live GPS location sharing (mutually exclusive Pickup vs Drop-Off GPS modes)
 app.post('/api/driver/toggle-tracking', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const { isSharing, activeTripId, latitude, longitude, heading, speed } = req.body;
+    const { isSharing, gpsMode, activeTripId, latitude, longitude, heading, speed } = req.body;
 
     const driverRecord = await db
       .select()
@@ -2197,91 +2518,167 @@ app.post('/api/driver/toggle-tracking', authenticateUser, requireDriver, async (
       .from(driverLocations)
       .where(eq(driverLocations.driverId, driver.id));
 
-    const hasIncomingCoords =
-      latitude !== undefined &&
-      longitude !== undefined &&
-      !isNaN(Number(latitude)) &&
-      !isNaN(Number(longitude)) &&
-      Number(latitude) !== 0 &&
-      Number(longitude) !== 0;
+    const currentLoc = existingLoc[0] || null;
+    const isCurrentlyLive = isDriverLocationLiveAndFresh(currentLoc);
 
-    if (hasIncomingCoords && !isLocationInPakistan(Number(latitude), Number(longitude))) {
-      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
-    }
+    if (Boolean(isSharing)) {
+      const requestedMode: 'pickup' | 'dropoff' =
+        gpsMode === 'dropoff' ? 'dropoff' : 'pickup';
 
-    const existingValid =
-      existingLoc.length > 0 &&
-      existingLoc[0].latitude !== 0 &&
-      existingLoc[0].longitude !== 0;
+      // Mutual Exclusion Check: prevent Pickup GPS & Drop-Off GPS running simultaneously
+      if (
+        isCurrentlyLive &&
+        currentLoc?.gpsMode &&
+        currentLoc.gpsMode !== requestedMode
+      ) {
+        const activeLabel = currentLoc.gpsMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS';
+        const requestedLabel = requestedMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS';
+        return res.status(409).json({
+          error: `${activeLabel} is already active. Please complete or stop ${activeLabel} before starting ${requestedLabel}.`,
+        });
+      }
 
-    if (Boolean(isSharing) && !hasIncomingCoords && !existingValid) {
-      return res.status(400).json({
-        error: 'Real device GPS coordinates are required to start live location sharing.',
+      const hasIncomingCoords =
+        latitude !== undefined &&
+        longitude !== undefined &&
+        !isNaN(Number(latitude)) &&
+        !isNaN(Number(longitude)) &&
+        Number(latitude) !== 0 &&
+        Number(longitude) !== 0;
+
+      if (hasIncomingCoords && !isLocationInPakistan(Number(latitude), Number(longitude))) {
+        return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+      }
+
+      const existingValid =
+        currentLoc && currentLoc.latitude !== 0 && currentLoc.longitude !== 0;
+
+      if (!hasIncomingCoords && !existingValid) {
+        return res.status(400).json({
+          error: 'Real device GPS coordinates are required to start live location sharing.',
+        });
+      }
+
+      let resolvedTripId: number | null = activeTripId ? Number(activeTripId) : null;
+      if (resolvedTripId) {
+        const targetTripRows = await db
+          .select()
+          .from(trips)
+          .where(and(eq(trips.id, resolvedTripId), eq(trips.driverId, driver.id)));
+        if (targetTripRows.length === 0 || targetTripRows[0].tripType !== requestedMode) {
+          resolvedTripId = null;
+        }
+      }
+
+      let updatedLocation;
+      if (currentLoc) {
+        const [loc] = await db
+          .update(driverLocations)
+          .set({
+            isSharing: true,
+            gpsMode: requestedMode,
+            activeTripId: resolvedTripId ?? currentLoc.activeTripId,
+            latitude: hasIncomingCoords ? Number(latitude) : currentLoc.latitude,
+            longitude: hasIncomingCoords ? Number(longitude) : currentLoc.longitude,
+            heading: heading !== undefined ? Number(heading) : currentLoc.heading,
+            speed: speed !== undefined && speed !== null ? Number(speed) : 0,
+            lastAddress: 'Live GPS from driver device',
+            updatedAt: new Date(),
+          })
+          .where(eq(driverLocations.driverId, driver.id))
+          .returning();
+        updatedLocation = loc;
+      } else {
+        const [loc] = await db
+          .insert(driverLocations)
+          .values({
+            driverId: driver.id,
+            isSharing: true,
+            gpsMode: requestedMode,
+            activeTripId: resolvedTripId,
+            latitude: hasIncomingCoords ? Number(latitude) : 0,
+            longitude: hasIncomingCoords ? Number(longitude) : 0,
+            heading: heading !== undefined ? Number(heading) : 0,
+            speed: speed !== undefined && speed !== null ? Number(speed) : 0,
+            lastAddress: 'Live GPS from driver device',
+          })
+          .returning();
+        updatedLocation = loc;
+      }
+
+      if (resolvedTripId) {
+        await db
+          .update(trips)
+          .set({
+            status: 'on_the_way',
+            startedAt: new Date(),
+          })
+          .where(and(eq(trips.id, resolvedTripId), eq(trips.driverId, driver.id), eq(trips.status, 'scheduled')));
+      }
+
+      // Also check geofence on initial coordinate arrival
+      const effectiveLat = updatedLocation.latitude;
+      const effectiveLng = updatedLocation.longitude;
+      const geofenceResult = await processAutomaticGeofenceDropoffs(
+        driver.id,
+        user.id,
+        effectiveLat,
+        effectiveLng,
+        requestedMode,
+        updatedLocation.activeTripId
+      );
+
+      await broadcastDriverTripsSync(driver.id, user.id, `driver:gps_started:${requestedMode}`);
+
+      // Reload latest location state in case auto-completion cleared mode
+      const refreshedLocRows = await db
+        .select()
+        .from(driverLocations)
+        .where(eq(driverLocations.driverId, driver.id));
+
+      return res.json({
+        message: `${requestedMode === 'pickup' ? 'Pickup' : 'Drop-Off'} GPS tracking started`,
+        location: refreshedLocRows[0] || updatedLocation,
+        autoDroppedStops: geofenceResult.autoDroppedStops,
+        autoCompletedTripIds: geofenceResult.autoCompletedTripIds,
+      });
+    } else {
+      // Explicit Stop GPS
+      let updatedLocation = currentLoc;
+      if (currentLoc) {
+        const [loc] = await db
+          .update(driverLocations)
+          .set({
+            isSharing: false,
+            gpsMode: null,
+            activeTripId: null,
+            speed: 0,
+            lastAddress: '',
+            updatedAt: new Date(),
+          })
+          .where(eq(driverLocations.driverId, driver.id))
+          .returning();
+        updatedLocation = loc;
+      }
+
+      await broadcastDriverTripsSync(driver.id, user.id, 'driver:gps_stopped');
+
+      return res.json({
+        message: 'Live GPS tracking stopped',
+        location: updatedLocation,
       });
     }
-
-    let updatedLocation;
-
-    if (existingLoc.length > 0) {
-      const [loc] = await db
-        .update(driverLocations)
-        .set({
-          isSharing: Boolean(isSharing),
-          activeTripId: activeTripId || existingLoc[0].activeTripId,
-          latitude: hasIncomingCoords ? Number(latitude) : existingLoc[0].latitude,
-          longitude: hasIncomingCoords ? Number(longitude) : existingLoc[0].longitude,
-          heading: heading !== undefined ? Number(heading) : existingLoc[0].heading,
-          speed: isSharing ? (speed !== undefined && speed !== null ? Number(speed) : 0) : 0,
-          lastAddress: Boolean(isSharing) ? 'Live GPS from driver device' : '',
-          updatedAt: new Date(),
-        })
-        .where(eq(driverLocations.driverId, driver.id))
-        .returning();
-      updatedLocation = loc;
-    } else {
-      const [loc] = await db
-        .insert(driverLocations)
-        .values({
-          driverId: driver.id,
-          isSharing: Boolean(isSharing),
-          activeTripId: activeTripId || null,
-          latitude: hasIncomingCoords ? Number(latitude) : 0,
-          longitude: hasIncomingCoords ? Number(longitude) : 0,
-          heading: heading !== undefined ? Number(heading) : 0,
-          speed: isSharing ? (speed !== undefined && speed !== null ? Number(speed) : 0) : 0,
-          lastAddress: Boolean(isSharing) ? 'Live GPS from driver device' : '',
-        })
-        .returning();
-      updatedLocation = loc;
-    }
-
-    if (activeTripId && isSharing) {
-      await db
-        .update(trips)
-        .set({
-          status: 'on_the_way',
-          startedAt: new Date(),
-        })
-        .where(and(eq(trips.id, Number(activeTripId)), eq(trips.driverId, driver.id), eq(trips.status, 'scheduled')));
-    }
-
-    await broadcastDriverTripsSync(driver.id, user.id, isSharing ? 'driver:gps_started' : 'driver:gps_stopped');
-
-    res.json({
-      message: isSharing ? 'Live GPS tracking started' : 'Live GPS tracking stopped',
-      location: updatedLocation,
-    });
   } catch (err: any) {
     console.error('Error toggling driver tracking:', err);
     res.status(500).json({ error: 'Failed to toggle location sharing' });
   }
 });
 
-// Update driver GPS coordinates (real device GPS only)
+// Update driver GPS coordinates (real device GPS only + automatic destination geofence drop-off)
 app.post('/api/driver/location', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
     const user = req.user!;
-    const { latitude, longitude, heading, speed, lastAddress, isSharing } = req.body;
+    const { latitude, longitude, heading, speed, lastAddress, isSharing, gpsMode, activeTripId } = req.body;
 
     const numLat = Number(latitude);
     const numLng = Number(longitude);
@@ -2308,8 +2705,30 @@ app.post('/api/driver/location', authenticateUser, requireDriver, async (req: Au
       .from(driverLocations)
       .where(eq(driverLocations.driverId, driver.id));
 
+    const currentLoc = existingLoc[0] || null;
+    const isCurrentlyLive = isDriverLocationLiveAndFresh(currentLoc);
+    const requestedMode: 'pickup' | 'dropoff' | null =
+      gpsMode === 'pickup' ? 'pickup' : gpsMode === 'dropoff' ? 'dropoff' : (currentLoc?.gpsMode as 'pickup' | 'dropoff' | null) || null;
+
+    if (
+      isCurrentlyLive &&
+      currentLoc?.gpsMode &&
+      gpsMode &&
+      currentLoc.gpsMode !== gpsMode
+    ) {
+      const activeLabel = currentLoc.gpsMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS';
+      const targetLabel = gpsMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS';
+      return res.status(409).json({
+        error: `${activeLabel} is currently active. Stop or complete ${activeLabel} before sending ${targetLabel} updates.`,
+      });
+    }
+
     let updated;
-    if (existingLoc.length > 0) {
+    const effectiveSharing = isSharing !== undefined ? Boolean(isSharing) : Boolean(currentLoc?.isSharing ?? true);
+    const effectiveMode = effectiveSharing ? requestedMode || 'pickup' : null;
+    const effectiveTripId = activeTripId !== undefined && activeTripId !== null ? Number(activeTripId) : (currentLoc?.activeTripId ?? null);
+
+    if (currentLoc) {
       const [loc] = await db
         .update(driverLocations)
         .set({
@@ -2317,7 +2736,9 @@ app.post('/api/driver/location', authenticateUser, requireDriver, async (req: Au
           longitude: numLng,
           heading: heading !== undefined && heading !== null ? Number(heading) : 0,
           speed: speed !== undefined && speed !== null ? Number(speed) : 0,
-          isSharing: isSharing !== undefined ? Boolean(isSharing) : existingLoc[0].isSharing,
+          isSharing: effectiveSharing,
+          gpsMode: effectiveMode,
+          activeTripId: effectiveTripId,
           lastAddress: lastAddress || 'Live GPS from driver device',
           updatedAt: new Date(),
         })
@@ -2333,16 +2754,44 @@ app.post('/api/driver/location', authenticateUser, requireDriver, async (req: Au
           longitude: numLng,
           heading: heading !== undefined && heading !== null ? Number(heading) : 0,
           speed: speed !== undefined && speed !== null ? Number(speed) : 0,
-          isSharing: isSharing !== undefined ? Boolean(isSharing) : true,
+          isSharing: effectiveSharing,
+          gpsMode: effectiveMode,
+          activeTripId: effectiveTripId,
           lastAddress: lastAddress || 'Live GPS from driver device',
         })
         .returning();
       updated = loc;
     }
 
+    let geofenceResult: {
+      autoDroppedStops: Array<{ assignmentId: number; tripId: number; droppedAt: string }>;
+      autoCompletedTripIds: number[];
+    } = { autoDroppedStops: [], autoCompletedTripIds: [] };
+
+    if (effectiveSharing && effectiveMode) {
+      geofenceResult = await processAutomaticGeofenceDropoffs(
+        driver.id,
+        user.id,
+        numLat,
+        numLng,
+        effectiveMode,
+        updated.activeTripId
+      );
+    }
+
     await broadcastDriverTripsSync(driver.id, user.id, 'driver:location');
 
-    res.json({ success: true, location: updated });
+    const latestLocRows = await db
+      .select()
+      .from(driverLocations)
+      .where(eq(driverLocations.driverId, driver.id));
+
+    res.json({
+      success: true,
+      location: latestLocRows[0] || updated,
+      autoDroppedStops: geofenceResult.autoDroppedStops,
+      autoCompletedTripIds: geofenceResult.autoCompletedTripIds,
+    });
   } catch (err: any) {
     console.error('Error updating driver location:', err);
     res.status(500).json({ error: 'Failed to update location' });
@@ -2886,38 +3335,11 @@ async function startServer() {
           set.delete(ws);
           if (set.size === 0) {
             wsClientsByUserId.delete(authUser.id);
-            if (authUser.role === 'driver') {
-              // Grace period (10s) for browser refresh before turning off driver sharing
-              const t = setTimeout(async () => {
-                driverDisconnectTimers.delete(authUser.id);
-                if (!wsClientsByUserId.has(authUser.id)) {
-                  try {
-                    const dp = await db
-                      .select()
-                      .from(driverProfiles)
-                      .where(eq(driverProfiles.userId, authUser.id));
-                    if (dp[0]) {
-                      const locRows = await db
-                        .select()
-                        .from(driverLocations)
-                        .where(eq(driverLocations.driverId, dp[0].id));
-                      if (locRows[0]?.isSharing) {
-                        await db
-                          .update(driverLocations)
-                          .set({ isSharing: false, speed: 0, lastAddress: '' })
-                          .where(eq(driverLocations.driverId, dp[0].id));
-                        await broadcastDriverTripsSync(dp[0].id, authUser.id, 'driver:disconnected');
-                      }
-                    }
-                  } catch (err) {
-                    console.warn('Driver disconnect cleanup error:', err);
-                  }
-                }
-              }, 10_000);
-              driverDisconnectTimers.set(authUser.id, t);
-            }
           }
         }
+        // NOTE: Do NOT automatically disable driverLocations.isSharing on WebSocket close.
+        // Active GPS sharing persists across navigation, browser refresh, and temporary network interruptions,
+        // and is stopped strictly upon explicit sign-out (/api/auth/logout), manual stop, trip completion, or auth loss.
       });
     } catch (err) {
       console.warn('WebSocket connection error:', err);

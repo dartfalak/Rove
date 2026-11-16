@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Car,
   Navigation,
@@ -19,7 +19,6 @@ import {
   ExternalLink,
   Building,
   Flag,
-  Check,
   ChevronDown,
   ChevronUp,
   Route,
@@ -29,6 +28,8 @@ import {
 import { User, DriverTrip, Vehicle, DriverProfile } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
 import { useRealtimeSync } from '../utils/realtimeClient.ts';
+import { formatDisplayEmail, formatDisplayName } from '../utils/formatters.ts';
+import { driverGpsSession, GpsMode, GpsSessionSnapshot } from '../utils/gpsSession.ts';
 
 interface DriverDashboardProps {
   currentUser: User;
@@ -50,13 +51,11 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   const [selectedTripId, setSelectedTripId] = useState<number | null>(null);
   const [isRouteExpanded, setIsRouteExpanded] = useState<boolean>(false);
 
-  const [isSharing, setIsSharing] = useState<boolean>(false);
-  const [locationStatus, setLocationStatus] = useState<string>('Offline');
+  const [gpsState, setGpsState] = useState<GpsSessionSnapshot>(() => driverGpsSession.getSnapshot());
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
-  const watchIdRef = useRef<number | null>(null);
 
   // Student pickup location modal & error states
   const [selectedStudentLocation, setSelectedStudentLocation] = useState<{
@@ -81,7 +80,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     message: string;
   } | null>(null);
 
-  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [updatingTripId, setUpdatingTripId] = useState<number | null>(null);
   const [updatingAssignmentId, setUpdatingAssignmentId] = useState<number | null>(null);
 
@@ -102,12 +100,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   const [clearingVehicle, setClearingVehicle] = useState<boolean>(false);
   const [vehicleError, setVehicleError] = useState<string | null>(null);
 
-  const stopGpsWatch = () => {
-    if (watchIdRef.current !== null && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-  };
+  const gpsIsSharing = gpsState.status !== 'stopped';
+  const effectiveCoords = gpsState.coords;
 
   const fetchDriverData = async (date: string) => {
     try {
@@ -123,17 +117,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
         setTrips(fetchedTrips);
         setIncomingRequests(data.incomingRequests || []);
 
-        if (data.liveLocation && data.liveLocation.isSharing && data.liveLocation.latitude !== 0 && data.liveLocation.longitude !== 0) {
-          setIsSharing(true);
-          setCurrentCoords({
-            lat: data.liveLocation.latitude,
-            lng: data.liveLocation.longitude,
-          });
-          setLocationStatus('Sharing Live GPS');
-        } else {
-          setIsSharing(false);
-          setCurrentCoords(null);
-          setLocationStatus('Standby / Stopped');
+        if (localStorage.getItem('rove_auth_token') || localStorage.getItem('uniride_auth_token')) {
+          driverGpsSession.syncWithServerState(currentUser.uid, data.liveLocation || null);
         }
 
         if (fetchedTrips.length > 0) {
@@ -157,6 +142,19 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     }
   };
 
+  // Subscribe to persistent global GPS session (never kills active GPS on component unmount/navigation)
+  useEffect(() => {
+    const unsubscribe = driverGpsSession.subscribe((snapshot) => {
+      setGpsState(snapshot);
+      if (snapshot.errorMessage) {
+        setActionError(snapshot.errorMessage);
+      }
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
   // Real-time WebSocket synchronization + 25s fallback poll
   useRealtimeSync(currentUser.uid, () => {
     fetchDriverData(selectedDate);
@@ -171,10 +169,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       clearInterval(interval);
     };
   }, [selectedDate, currentUser.uid]);
-
-  useEffect(() => {
-    return () => stopGpsWatch();
-  }, []);
 
   // Toggle Availability
   const handleToggleAvailability = async () => {
@@ -316,171 +310,87 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     });
   };
 
-  // Toggle Live GPS Location Sharing using real device GPS only
-  const handleToggleTracking = async () => {
+  // Mutually Exclusive Pickup GPS / Drop-Off GPS session toggle
+  const handleToggleModeGps = async (targetMode: GpsMode) => {
     setActionError(null);
-    if (isSharing) {
-      stopGpsWatch();
-      try {
-        const res = await fetch('/api/driver/toggle-tracking', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-uniride-user': currentUser.uid,
-          },
-          body: JSON.stringify({
-            isSharing: false,
-            activeTripId: selectedTripId,
-          }),
-        });
-        if (res.ok) {
-          setIsSharing(false);
-          setLocationStatus('Standby / Stopped');
-          fetchDriverData(selectedDate);
-        }
-      } catch (err) {
-        console.error('Failed to stop tracking:', err);
+    setActionSuccess(null);
+
+    if (gpsState.status !== 'stopped' && gpsState.gpsMode === targetMode) {
+      setIsLocatingGps(true);
+      const stopRes = await driverGpsSession.stopSharing(currentUser.uid);
+      setIsLocatingGps(false);
+      if (stopRes.ok) {
+        setActionSuccess(`${targetMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS'} stopped.`);
+        setTimeout(() => setActionSuccess(null), 3500);
+      } else if (stopRes.error) {
+        setActionError(stopRes.error);
       }
+      await fetchDriverData(selectedDate);
       return;
     }
 
-    if (!navigator.geolocation) {
-      setActionError('Geolocation is not supported by your browser or device.');
+    if (gpsState.status !== 'stopped' && gpsState.gpsMode && gpsState.gpsMode !== targetMode) {
+      const activeLabel = gpsState.gpsMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS';
+      const targetLabel = targetMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS';
+      setActionError(
+        `${activeLabel} is already active. Please complete or stop ${activeLabel} before starting ${targetLabel}.`
+      );
       return;
     }
+
+    const matchingTrip =
+      trips.find((t) => t.id === selectedTripId && t.tripType === targetMode && t.status !== 'completed') ||
+      trips.find((t) => t.tripType === targetMode && t.status !== 'completed') ||
+      null;
 
     setIsLocatingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        try {
-          const res = await fetch('/api/driver/toggle-tracking', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-uniride-user': currentUser.uid,
-            },
-            body: JSON.stringify({
-              isSharing: true,
-              activeTripId: selectedTripId,
-              latitude: lat,
-              longitude: lng,
-              heading: pos.coords.heading ?? 0,
-              speed: pos.coords.speed ?? 0,
-            }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            setActionError(data.error || 'Failed to start live GPS sharing.');
-            return;
-          }
-
-          setCurrentCoords({ lat, lng });
-          setIsSharing(true);
-          setLocationStatus('Sharing Live GPS');
-
-          stopGpsWatch();
-          watchIdRef.current = navigator.geolocation.watchPosition(
-            async (watchPos) => {
-              const wLat = Number(watchPos.coords.latitude.toFixed(6));
-              const wLng = Number(watchPos.coords.longitude.toFixed(6));
-              setCurrentCoords({ lat: wLat, lng: wLng });
-              await fetch('/api/driver/location', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'x-uniride-user': currentUser.uid,
-                },
-                body: JSON.stringify({
-                  latitude: wLat,
-                  longitude: wLng,
-                  heading: watchPos.coords.heading ?? 0,
-                  speed: watchPos.coords.speed ?? 0,
-                  isSharing: true,
-                  lastAddress: 'Live GPS from driver device',
-                }),
-              }).catch(() => {});
-            },
-            () => {},
-            { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-          );
-
-          fetchDriverData(selectedDate);
-        } catch (err) {
-          console.error('Failed to start tracking:', err);
-          setActionError('Failed to start live GPS sharing.');
-        } finally {
-          setIsLocatingGps(false);
-        }
-      },
-      (err) => {
-        setIsLocatingGps(false);
-        setActionError(
-          err.code === err.PERMISSION_DENIED
-            ? 'Location permission denied. Allow device GPS access to share your live location.'
-            : 'Unable to acquire device GPS coordinates. Please try again.'
-        );
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    const startRes = await driverGpsSession.startSharing(
+      currentUser.uid,
+      targetMode,
+      matchingTrip?.id ?? null
     );
+    setIsLocatingGps(false);
+
+    if (!startRes.ok) {
+      setActionError(startRes.error || 'Failed to start live GPS sharing.');
+      return;
+    }
+
+    setActionSuccess(
+      `${targetMode === 'pickup' ? 'Pickup GPS' : 'Drop-Off GPS'} session is now Active.`
+    );
+    setTimeout(() => setActionSuccess(null), 3500);
+    await fetchDriverData(selectedDate);
   };
 
-  // Real Device GPS Refresh
-  const handleUseDeviceGps = () => {
+  // Real Device GPS Immediate Refresh (respects active GPS mode)
+  const handleUseDeviceGps = async () => {
     setActionError(null);
-    if (!navigator.geolocation) {
-      setActionError('Geolocation is not supported by your browser or device.');
-      return;
-    }
+    const requestedMode: GpsMode =
+      gpsState.gpsMode ||
+      (activeTrip?.tripType === 'dropoff' ? 'dropoff' : 'pickup');
+    const targetTripId =
+      gpsState.activeTripId ??
+      trips.find((t) => t.tripType === requestedMode && t.status !== 'completed')?.id ??
+      null;
+
     setIsLocatingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        try {
-          const res = await fetch('/api/driver/location', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-uniride-user': currentUser.uid,
-            },
-            body: JSON.stringify({
-              latitude: lat,
-              longitude: lng,
-              heading: pos.coords.heading ?? 0,
-              speed: pos.coords.speed ?? 0,
-              isSharing: true,
-              lastAddress: 'Live GPS from driver device',
-            }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            setActionError(data.error || 'Failed to update device GPS coordinates.');
-          } else {
-            setCurrentCoords({ lat, lng });
-            setIsSharing(true);
-            setLocationStatus('Sharing Live GPS');
-            setActionSuccess(`Live device GPS updated (${lat.toFixed(5)}, ${lng.toFixed(5)}).`);
-            setTimeout(() => setActionSuccess(null), 3500);
-            fetchDriverData(selectedDate);
-          }
-        } catch (err) {
-          setActionError('Failed to send device GPS coordinates.');
-        } finally {
-          setIsLocatingGps(false);
-        }
-      },
-      (err) => {
-        setIsLocatingGps(false);
-        setActionError(
-          err.code === err.PERMISSION_DENIED
-            ? 'Location permission denied. Please grant location permission in browser settings.'
-            : 'Unable to acquire device GPS coordinates.'
-        );
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    const res = await driverGpsSession.pushCurrentDeviceGps(
+      currentUser.uid,
+      requestedMode,
+      targetTripId
     );
+    setIsLocatingGps(false);
+
+    if (!res.ok) {
+      setActionError(res.error || 'Failed to update device GPS coordinates.');
+    } else if (res.coords) {
+      setActionSuccess(
+        `Live ${requestedMode === 'pickup' ? 'Pickup' : 'Drop-Off'} GPS updated (${res.coords.lat.toFixed(5)}, ${res.coords.lng.toFixed(5)}).`
+      );
+      setTimeout(() => setActionSuccess(null), 3500);
+      await fetchDriverData(selectedDate);
+    }
   };
 
   // Trip & Stop Progression Actions
@@ -497,8 +407,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           'x-uniride-user': currentUser.uid,
         },
         body: JSON.stringify(
-          currentCoords
-            ? { latitude: currentCoords.lat, longitude: currentCoords.lng, heading: 0, speed: 0 }
+          effectiveCoords
+            ? { latitude: effectiveCoords.lat, longitude: effectiveCoords.lng, heading: 0, speed: 0 }
             : {}
         ),
       });
@@ -545,10 +455,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     }
   };
 
-  const handleUpdateStopStatus = async (
-    assignmentId: number,
-    status: 'approaching' | 'arrived' | 'picked_up' | 'dropped'
-  ) => {
+  // Single manual per-student status action: Approaching (Drop-Off is fully automatic via verified GPS geofence)
+  const handleUpdateStopStatus = async (assignmentId: number) => {
     if (updatingAssignmentId !== null) return;
     setUpdatingAssignmentId(assignmentId);
     setActionError(null);
@@ -560,7 +468,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           'Content-Type': 'application/json',
           'x-uniride-user': currentUser.uid,
         },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status: 'approaching' }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -568,13 +476,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
         await fetchDriverData(selectedDate);
         setTimeout(() => setActionError(null), 5000);
       } else {
-        const labelMap = {
-          approaching: 'Driver approaching notification sent to student.',
-          arrived: 'Arrival notification sent to student.',
-          picked_up: 'Student marked picked up. Shared route & ETAs updated.',
-          dropped: 'Student marked dropped off.',
-        };
-        setActionSuccess(labelMap[status]);
+        setActionSuccess('Driver approaching notification sent to student.');
         await fetchDriverData(selectedDate);
         setTimeout(() => setActionSuccess(null), 4000);
       }
@@ -768,23 +670,23 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       let statusLabel = 'Waiting for pickup';
       let statusTone: 'emerald' | 'blue' | 'amber' | 'slate' = 'slate';
 
-      if (isTripDone) {
+      if (currentStop.status === 'dropped') {
+        statusLabel = 'Dropped Off';
+        statusTone = 'emerald';
+      } else if (isTripDone) {
         statusLabel = 'Completed';
         statusTone = 'slate';
       } else if (currentStop.status === 'picked_up') {
-        const allCollected = (currentTrip.stops || []).every(
-          (st) => st.status === 'picked_up' || st.status === 'dropped'
-        );
-        statusLabel = allCollected && isSharing ? 'Travelling to destination' : 'Picked up';
+        statusLabel = gpsIsSharing ? 'Travelling to destination' : 'Picked up';
         statusTone = 'emerald';
       } else if (currentStop.status === 'arrived') {
         statusLabel = 'Arrived at pickup';
         statusTone = 'amber';
       } else if (currentStop.status === 'approaching') {
-        statusLabel = 'Driver approaching';
+        statusLabel = 'Driver is Approaching';
         statusTone = 'blue';
       } else {
-        statusLabel = currentTrip.status === 'on_the_way' ? 'Waiting for pickup' : 'Waiting for pickup';
+        statusLabel = 'Waiting for pickup';
         statusTone = 'slate';
       }
 
@@ -836,7 +738,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       ? 'No Assigned Rides'
       : trips.every((t) => t.status === 'completed')
       ? 'Completed'
-      : trips.some((t) => t.status === 'on_the_way') || isSharing
+      : trips.some((t) => t.status === 'on_the_way') || gpsIsSharing
       ? 'Route Active'
       : 'Scheduled';
 
@@ -865,19 +767,21 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   // Map markers for driver continuous shared route
   const mapMarkers: MapMarker[] = [];
 
-  if (isSharing && currentCoords && currentCoords.lat !== 0 && currentCoords.lng !== 0) {
+  if (gpsIsSharing && effectiveCoords && effectiveCoords.lat !== 0 && effectiveCoords.lng !== 0) {
     mapMarkers.push({
       id: 'driver-pos',
-      lat: currentCoords.lat,
-      lng: currentCoords.lng,
+      lat: effectiveCoords.lat,
+      lng: effectiveCoords.lng,
       type: 'driver',
       title: vehicle?.model?.trim() ? `Your Vehicle (${vehicle.model})` : 'Your Vehicle (Live GPS)',
       subtitle: vehicle?.registrationNumber?.trim()
-        ? `${vehicle.registrationNumber}${vehicle.capacity ? ` • ${vehicle.capacity} Seats` : ''} • Active`
-        : vehicle?.capacity
-        ? `${vehicle.capacity} Seats • Active`
-        : 'Live GPS Active',
-      badge: 'Live GPS',
+        ? `${vehicle.registrationNumber}${vehicle.capacity ? ` • ${vehicle.capacity} Seats` : ''} • ${
+            gpsState.gpsMode === 'dropoff' ? 'Drop-Off GPS' : 'Pickup GPS'
+          }`
+        : gpsState.gpsMode === 'dropoff'
+        ? 'Drop-Off GPS Active'
+        : 'Pickup GPS Active',
+      badge: gpsState.status === 'paused' ? 'Paused' : 'Live GPS',
       isSharing: true,
     });
   }
@@ -893,13 +797,13 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           lat,
           lng,
           type: 'stop',
-          title: `Stop #${stop.stopOrder}: ${stop.student.name}`,
+          title: `Stop #${stop.stopOrder}: ${formatDisplayName(stop.student.name)}`,
           subtitle: `${stop.student.address}${stop.student.area ? ` (${stop.student.area})` : ''}`,
           badge:
-            stop.status === 'picked_up'
-              ? 'Picked Up'
-              : stop.status === 'dropped'
-              ? 'Dropped'
+            stop.status === 'dropped'
+              ? 'Dropped Off'
+              : stop.status === 'approaching'
+              ? 'Approaching'
               : stop.etaMinutes != null
               ? `#${stop.stopOrder} • ~${stop.etaMinutes}m`
               : `#${stop.stopOrder}`,
@@ -940,10 +844,14 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            Driver {currentUser.fullName}
+            Driver {formatDisplayName(currentUser.fullName)}
           </h1>
 
           <div className="text-slate-300 text-sm mt-2 flex flex-wrap items-center gap-4">
+            <span className="lowercase text-slate-200 font-medium">
+              {formatDisplayEmail(currentUser.email)}
+            </span>
+            <span>•</span>
             <span className="flex items-center gap-1.5">
               <Shield className="w-4 h-4 text-indigo-400" /> License:{' '}
               <strong className="text-white">{driverProfile?.licenseNumber || 'Active'}</strong>
@@ -955,55 +863,130 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           </div>
         </div>
 
-        {/* GPS Control Box & Logout */}
+        {/* Mutually Exclusive Pickup vs Drop-Off Live GPS Control Box */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
-          <div className="p-4 bg-slate-950/70 border border-slate-700/80 rounded-2xl flex flex-col gap-3 min-w-[280px]">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-300">Live GPS Location Sharing</span>
+          <div
+            data-testid="driver-gps-control-box"
+            className="p-4 bg-slate-950/70 border border-slate-700/80 rounded-2xl flex flex-col gap-3 min-w-[300px]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-300">Live GPS Session</span>
               <span
-                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                  isSharing
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                    : 'bg-slate-800 text-slate-400'
+                data-testid="driver-gps-status-badge"
+                className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                  gpsState.status === 'active'
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                    : gpsState.status === 'paused'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
                 }`}
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    isSharing ? 'bg-emerald-400 animate-ping' : 'bg-slate-500'
+                    gpsState.status === 'active'
+                      ? 'bg-emerald-400 animate-ping'
+                      : gpsState.status === 'paused'
+                      ? 'bg-amber-400'
+                      : 'bg-slate-500'
                   }`}
                 />
-                {locationStatus}
+                {gpsState.status === 'active'
+                  ? `Active • ${gpsState.gpsMode === 'dropoff' ? 'Drop-Off GPS' : 'Pickup GPS'}`
+                  : gpsState.status === 'paused'
+                  ? `Paused • ${gpsState.gpsMode === 'dropoff' ? 'Drop-Off GPS' : 'Pickup GPS'}`
+                  : 'Stopped'}
               </span>
             </div>
 
-            <button
-              onClick={handleToggleTracking}
-              disabled={isLocatingGps}
-              className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md disabled:opacity-50 ${
-                isSharing
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-              }`}
-            >
-              {isSharing ? (
-                <>
-                  <Square className="w-4 h-4" /> Stop Live GPS Sharing
-                </>
-              ) : (
-                <>
-                  <Play className="w-4 h-4" /> {isLocatingGps ? 'Acquiring Device GPS...' : 'Start Live GPS Sharing'}
-                </>
-              )}
-            </button>
-
-            {/* Real Device Geolocation Refresh */}
-            <div className="flex items-center gap-2 pt-1">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                data-testid="toggle-pickup-gps-btn"
+                onClick={() => handleToggleModeGps('pickup')}
+                disabled={isLocatingGps || (gpsIsSharing && gpsState.gpsMode === 'dropoff')}
+                title={
+                  gpsIsSharing && gpsState.gpsMode === 'dropoff'
+                    ? 'Drop-Off GPS is active. Stop or complete Drop-Off GPS first.'
+                    : 'Start or stop Pickup GPS'
+                }
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-md disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
+                  gpsIsSharing && gpsState.gpsMode === 'pickup'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                }`}
+              >
+                {gpsIsSharing && gpsState.gpsMode === 'pickup' ? (
+                  <>
+                    <Square className="w-3.5 h-3.5" />
+                    <span>Stop Pickup GPS</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Start Pickup GPS</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="toggle-dropoff-gps-btn"
+                onClick={() => handleToggleModeGps('dropoff')}
+                disabled={isLocatingGps || (gpsIsSharing && gpsState.gpsMode === 'pickup')}
+                title={
+                  gpsIsSharing && gpsState.gpsMode === 'pickup'
+                    ? 'Pickup GPS is active. Stop or complete Pickup GPS first.'
+                    : 'Start or stop Drop-Off GPS'
+                }
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-md disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ${
+                  gpsIsSharing && gpsState.gpsMode === 'dropoff'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                }`}
+              >
+                {gpsIsSharing && gpsState.gpsMode === 'dropoff' ? (
+                  <>
+                    <Square className="w-3.5 h-3.5" />
+                    <span>Stop Drop-Off GPS</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Start Drop-Off GPS</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {gpsIsSharing && gpsState.gpsMode && (
+              <div
+                data-testid="gps-mode-conflict-notice"
+                className="text-[11px] text-slate-300 bg-slate-900/90 border border-slate-700 rounded-lg px-2.5 py-1.5"
+              >
+                {gpsState.gpsMode === 'pickup'
+                  ? 'Pickup GPS is active. Stop or complete Pickup GPS before starting Drop-Off GPS.'
+                  : 'Drop-Off GPS is active. Stop or complete Drop-Off GPS before starting Pickup GPS.'}
+              </div>
+            )}
+
+            {gpsState.status === 'paused' && gpsState.pausedReason && (
+              <div
+                data-testid="gps-paused-notice"
+                className="text-[11px] text-amber-200 bg-amber-950/60 border border-amber-700/60 rounded-lg px-2.5 py-1.5"
+              >
+                {gpsState.pausedReason}
+              </div>
+            )}
+
+            {/* Real Device Geolocation Refresh */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="update-device-gps-btn"
                 onClick={handleUseDeviceGps}
                 disabled={isLocatingGps}
                 title="Acquire fresh coordinates from your device GPS"
-                className="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1 disabled:opacity-50"
+                className="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
               >
                 <Navigation className="w-3 h-3 text-emerald-400" />
                 {isLocatingGps ? 'Reading Device GPS...' : 'Update Device GPS'}
@@ -1182,7 +1165,9 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <h4 className="font-bold text-sm text-slate-900 truncate">{req.studentName}</h4>
+                      <h4 className="font-bold text-sm text-slate-900 truncate">
+                        {formatDisplayName(req.studentName)}
+                      </h4>
                       {req.studentId && (
                         <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shrink-0">
                           ID: {req.studentId}
@@ -1525,7 +1510,9 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
 
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <h5 className="font-bold text-slate-900 text-sm">{row.student.name}</h5>
+                                  <h5 className="font-bold text-slate-900 text-sm">
+                                    {formatDisplayName(row.student.name)}
+                                  </h5>
 
                                   {row.student.studentIdNumber && (
                                     <span className="text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
@@ -1621,59 +1608,68 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                             </div>
                           </div>
 
-                          {/* Unified Route Progress Action Controls */}
-                          {!isDone && row.currentTrip.status !== 'completed' && (
-                            <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                                {row.currentLeg === 'pickup' ? 'Morning Pickup Progress' : 'Return Drop-off Progress'}
+                          {/* Simplified Driver Pickup Control (Approaching only) + Automatic Drop-Off */}
+                          {row.pickupStop?.status === 'dropped' && row.currentLeg === 'dropoff' && stop.status !== 'dropped' && (
+                            <div
+                              data-testid={`pickup-dropped-summary-${row.pickupStop.assignmentId}`}
+                              className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-800"
+                            >
+                              <span className="inline-flex items-center gap-1.5 font-bold">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                                Morning Leg: Dropped Off
                               </span>
-
-                              <div className="flex flex-wrap items-center gap-2">
-                                {!isApproaching && !isArrived && !isPickedUp && (
-                                  <button
-                                    type="button"
-                                    disabled={updatingAssignmentId !== null}
-                                    onClick={() => handleUpdateStopStatus(stop.assignmentId, 'approaching')}
-                                    className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                                  >
-                                    {isUpdating ? 'Updating...' : 'Mark Approaching'}
-                                  </button>
-                                )}
-                                {!isArrived && !isPickedUp && (
-                                  <button
-                                    type="button"
-                                    disabled={updatingAssignmentId !== null}
-                                    onClick={() => handleUpdateStopStatus(stop.assignmentId, 'arrived')}
-                                    className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                                  >
-                                    {isUpdating ? 'Updating...' : 'Mark Arrived'}
-                                  </button>
-                                )}
-                                {!isPickedUp && (
-                                  <button
-                                    type="button"
-                                    disabled={updatingAssignmentId !== null}
-                                    onClick={() => handleUpdateStopStatus(stop.assignmentId, 'picked_up')}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                                  >
-                                    <Check className="w-3.5 h-3.5" />
-                                    <span>{isUpdating ? 'Updating...' : 'Mark Picked Up'}</span>
-                                  </button>
-                                )}
-                                {isPickedUp && (
-                                  <button
-                                    type="button"
-                                    disabled={updatingAssignmentId !== null}
-                                    onClick={() => handleUpdateStopStatus(stop.assignmentId, 'dropped')}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                                  >
-                                    <Check className="w-3.5 h-3.5" />
-                                    <span>{isUpdating ? 'Updating...' : 'Mark Dropped Off'}</span>
-                                  </button>
-                                )}
-                              </div>
+                              {row.pickupStop.droppedAt && (
+                                <span className="text-[11px] font-mono text-emerald-700">
+                                  Recorded: {new Date(row.pickupStop.droppedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                              )}
                             </div>
                           )}
+
+                          {stop.status === 'dropped' ? (
+                            <div
+                              data-testid={`stop-dropped-badge-${stop.assignmentId}`}
+                              className="pt-2.5 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-800"
+                            >
+                              <span className="inline-flex items-center gap-1.5 font-bold">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                                Dropped Off
+                              </span>
+                              {stop.droppedAt && (
+                                <span className="text-[11px] font-mono text-emerald-700">
+                                  Recorded: {new Date(stop.droppedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                              )}
+                            </div>
+                          ) : row.currentTrip.status !== 'completed' ? (
+                            <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-slate-500">
+                                  {stop.autoDropoffUnavailableReason
+                                    ? stop.autoDropoffUnavailableReason
+                                    : 'Drop-off updates automatically at verified destination GPS.'}
+                                </span>
+
+                                <button
+                                  type="button"
+                                  data-testid={`approaching-btn-${stop.assignmentId}`}
+                                  disabled={updatingAssignmentId !== null || isApproaching || isArrived || isPickedUp}
+                                  onClick={() => handleUpdateStopStatus(stop.assignmentId)}
+                                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition disabled:opacity-50 ${
+                                    isApproaching
+                                      ? 'bg-blue-100 text-blue-800 border border-blue-200 cursor-default'
+                                      : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                                  }`}
+                                >
+                                  {isUpdating
+                                    ? 'Updating...'
+                                    : isApproaching
+                                    ? 'Approaching Sent'
+                                    : 'Approaching'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : null}
                         </div>
                       );
                     })}
@@ -1707,7 +1703,11 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
               </p>
             </div>
             <span className="text-xs font-semibold text-slate-600">
-              {isSharing ? 'Live GPS Active' : 'GPS Standby'}
+              {gpsState.status === 'active'
+                ? 'Live GPS Active'
+                : gpsState.status === 'paused'
+                ? 'GPS Paused'
+                : 'GPS Stopped'}
             </span>
           </div>
 
@@ -1725,7 +1725,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           <div className="mt-4 p-3 bg-slate-50 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
             <div className="flex items-center gap-2">
               <span className="w-3 h-3 rounded-full bg-slate-900 border-2 border-emerald-400 inline-block" />
-              <span>Your Van {isSharing ? '(Live)' : '(Offline)'}</span>
+              <span>Your Van {gpsIsSharing ? `(${gpsState.status === 'paused' ? 'Paused' : 'Live'})` : '(Stopped)'}</span>
             </div>
             <div className="flex items-center gap-2">
               <span className="w-3 h-3 rounded-full bg-rose-600 inline-block" />
@@ -1755,7 +1755,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    {selectedStudentLocation.studentName}'s Pickup Location
+                    {formatDisplayName(selectedStudentLocation.studentName)}'s Pickup Location
                   </h3>
                   <p className="text-xs text-slate-300">
                     Exact student GPS coordinates on interactive map
@@ -1865,15 +1865,15 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                       subtitle: selectedStudentLocation.address,
                       badge: 'Pickup Point',
                     },
-                    ...(isSharing && currentCoords && currentCoords.lat !== 0 && currentCoords.lng !== 0
+                    ...(gpsIsSharing && effectiveCoords && effectiveCoords.lat !== 0 && effectiveCoords.lng !== 0
                       ? [
                           {
                             id: 'driver-live-van',
-                            lat: currentCoords.lat,
-                            lng: currentCoords.lng,
+                            lat: effectiveCoords.lat,
+                            lng: effectiveCoords.lng,
                             type: 'driver' as const,
                             title: 'Your Van',
-                            badge: 'Live GPS',
+                            badge: gpsState.status === 'paused' ? 'Paused' : 'Live GPS',
                             isSharing: true,
                           },
                         ]

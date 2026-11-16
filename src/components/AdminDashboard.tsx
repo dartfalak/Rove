@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { User, OverviewStats } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
+import { formatDisplayEmail, formatDisplayName } from '../utils/formatters.ts';
 
 interface AdminDashboardProps {
   currentUser: User;
@@ -350,7 +351,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           lat: d.location.latitude,
           lng: d.location.longitude,
           type: 'driver',
-          title: `Driver ${d.name}`,
+          title: `Driver ${formatDisplayName(d.name)}`,
           subtitle: `${d.vehicle?.model?.trim() || 'Vehicle not provided'} • ${d.location.speed || 0} km/h`,
           badge: d.location.isSharing ? 'Live on Road' : 'Standby',
           isSharing: d.location.isSharing,
@@ -621,7 +622,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                       {/* Driver & Van Info */}
                       <div className="mt-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
                         <div className="flex items-center justify-between">
-                          <div className="font-bold text-sm text-slate-900">{t.driver.name}</div>
+                          <div className="font-bold text-sm text-slate-900">{formatDisplayName(t.driver.name)}</div>
                           <button
                             onClick={() => {
                               setReassignModalTrip(t);
@@ -657,7 +658,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                               <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-800 font-bold text-[9px] flex items-center justify-center shrink-0">
                                 {stop.stopOrder}
                               </span>
-                              <span className="truncate">{stop.student.name}</span>
+                              <span className="truncate">{formatDisplayName(stop.student.name)}</span>
                             </span>
                             <span className="text-[11px] text-slate-400 shrink-0 font-medium ml-2">
                               {stop.student.area}
@@ -729,7 +730,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
               >
                 <div>
                   <div className="flex items-center justify-between">
-                    <h4 className="font-bold text-sm text-slate-900">{d.name}</h4>
+                    <h4 className="font-bold text-sm text-slate-900">{formatDisplayName(d.name)}</h4>
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         d.location?.isSharing
@@ -815,7 +816,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   {filteredStudents.map((s) => (
                     <tr key={s.id} className="hover:bg-slate-50/70 transition">
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">{s.studentIdNumber}</td>
-                      <td className="py-3 px-4 font-semibold text-slate-900">{s.fullName}</td>
+                      <td className="py-3 px-4 font-semibold text-slate-900">{formatDisplayName(s.fullName)}</td>
                       <td className="py-3 px-4">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
@@ -885,10 +886,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
                       <div className="w-12 h-12 rounded-xl bg-slate-900 text-white font-bold text-lg flex items-center justify-center shadow-xs">
-                        {d.user.fullName.charAt(0)}
+                        {formatDisplayName(d.user.fullName).charAt(0)}
                       </div>
                       <div>
-                        <h3 className="font-extrabold text-base text-slate-900">{d.user.fullName}</h3>
+                        <h3 className="font-extrabold text-base text-slate-900">{formatDisplayName(d.user.fullName)}</h3>
                         <p className="text-xs text-slate-500 font-mono mt-0.5">License: {d.driver.licenseNumber}</p>
                       </div>
                     </div>
@@ -1075,8 +1076,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                 <tbody className="divide-y divide-slate-100">
                   {driverWhitelist.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/60 transition">
-                      <td className="p-3 font-mono font-bold text-slate-900">{item.email}</td>
-                      <td className="p-3 text-slate-700">{item.fullName || '—'}</td>
+                      <td className="p-3 font-mono font-bold text-slate-900">{formatDisplayEmail(item.email)}</td>
+                      <td className="p-3 text-slate-700">{item.fullName ? formatDisplayName(item.fullName) : '—'}</td>
                       <td className="p-3">
                         <span
                           className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
@@ -1163,8 +1164,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   {registeredDriversList.map((d) => (
                     <tr key={d.driverId} className="hover:bg-slate-50/60 transition">
                       <td className="p-3">
-                        <div className="font-bold text-slate-900">{d.fullName}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{d.email}</div>
+                        <div className="font-bold text-slate-900">{formatDisplayName(d.fullName)}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{formatDisplayEmail(d.email)}</div>
                       </td>
                       <td className="p-3 text-slate-700">{d.phone || '—'}</td>
                       <td className="p-3">
@@ -1310,7 +1311,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                       : 'border-slate-200 hover:bg-slate-50 text-slate-800'
                   }`}
                 >
-                  <span>{d.user.fullName}</span>
+                  <span>{formatDisplayName(d.user.fullName)}</span>
                   <span className="text-slate-500 font-medium">
                     {d.vehicle?.model?.trim()
                       ? `${d.vehicle.model}${d.vehicle.capacity ? ` (${d.vehicle.capacity} Seats)` : ''}`

@@ -31,6 +31,7 @@ import {
   calculateSmartPickupSchedule,
 } from '../utils/rideScheduleHelper.ts';
 import { useRealtimeSync } from '../utils/realtimeClient.ts';
+import { formatDisplayEmail, formatDisplayName } from '../utils/formatters.ts';
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -86,6 +87,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [assignedDropoffTrip, setAssignedDropoffTrip] = useState<AssignedTrip | null>(null);
   const [pickupStatusLabel, setPickupStatusLabel] = useState<string | null>(null);
   const [recentRides, setRecentRides] = useState<any[]>([]);
+  const [deleteConfirmRide, setDeleteConfirmRide] = useState<any | null>(null);
+  const [deletingRideId, setDeletingRideId] = useState<number | null>(null);
+  const [deleteFeedback, setDeleteFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
 
@@ -601,18 +605,71 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   };
 
-  const handleCancelRide = async (scheduleId: number) => {
-    if (!confirm('Are you sure you want to cancel this ride request?')) return;
-    try {
-      const res = await fetch(`/api/student/ride/${scheduleId}`, {
-        method: 'DELETE',
-        headers: { 'x-uniride-user': currentUser.uid },
+  const handleCancelRide = (ride: any) => {
+    setDeleteFeedback(null);
+    if (ride?.isCompleted) {
+      setDeleteFeedback({
+        type: 'error',
+        message: 'Completed rides cannot be deleted so your ride history stays preserved.',
       });
-      if (res.ok) {
-        fetchSchedule(selectedDate);
+      return;
+    }
+    setDeleteConfirmRide(ride);
+  };
+
+  const confirmDeleteRide = async () => {
+    if (!deleteConfirmRide || deletingRideId !== null) return;
+    const targetRide = deleteConfirmRide;
+    setDeletingRideId(targetRide.id);
+    setDeleteFeedback(null);
+    setBookingError(null);
+    try {
+      const token =
+        localStorage.getItem('rove_auth_token') ||
+        localStorage.getItem('uniride_auth_token') ||
+        '';
+      const res = await fetch(`/api/student/ride/${targetRide.id}`, {
+        method: 'DELETE',
+        headers: {
+          'x-uniride-user': currentUser.uid,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const errMsg = data.error || 'Unable to delete ride booking.';
+        setDeleteFeedback({ type: 'error', message: errMsg });
+        setBookingError(errMsg);
+        setDeleteConfirmRide(null);
+        return;
       }
+
+      // Immediately update UI without requiring page refresh
+      setRecentRides((prev) => prev.filter((r) => r.id !== targetRide.id));
+      if (targetRide.scheduleDate === selectedDate) {
+        setAssignedPickupTrip(null);
+        setAssignedDropoffTrip(null);
+        setPickupStatusLabel(null);
+        setRoutePoints([]);
+        setRouteInfo(null);
+      }
+      setDeleteConfirmRide(null);
+      setDeleteFeedback({
+        type: 'success',
+        message: data.message || 'Booking deleted successfully.',
+      });
+      setSaveSuccess(data.message || 'Booking deleted successfully.');
+      setTimeout(() => setSaveSuccess(null), 4000);
+      await fetchSchedule(selectedDate);
     } catch (err) {
       console.error('Cancel ride error:', err);
+      setDeleteFeedback({
+        type: 'error',
+        message: 'Network error while deleting booking. Please try again.',
+      });
+      setDeleteConfirmRide(null);
+    } finally {
+      setDeletingRideId(null);
     }
   };
 
@@ -687,13 +744,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   }
 
   if (isDriverSharing && activeTrip?.liveTracking) {
+    const driverDisplayName = formatDisplayName(activeTrip.driver.name) || 'Not provided';
+    const plateDisplay = activeTrip.vehicle?.regNumber?.trim();
     mapMarkers.push({
       id: 'driver-car',
       lat: activeTrip.liveTracking.latitude,
       lng: activeTrip.liveTracking.longitude,
       type: 'driver',
-      title: `Driver: ${activeTrip.driver.name}`,
-      subtitle: activeTrip.vehicle?.model?.trim() || 'Assigned Driver',
+      title: `Driver: ${driverDisplayName}`,
+      subtitle: plateDisplay ? `Number Plate: ${plateDisplay}` : 'Live Driver GPS',
       badge:
         activeTrip.liveTracking.etaMinutes != null
           ? `~${activeTrip.liveTracking.etaMinutes} min ETA`
@@ -720,9 +779,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            Welcome, {currentUser.fullName}
+            Welcome, {formatDisplayName(currentUser.fullName)}
           </h1>
           <p className="text-slate-300 text-sm mt-1 flex flex-wrap items-center gap-3">
+            <span>
+              Email:{' '}
+              <strong className="text-white lowercase">
+                {formatDisplayEmail(currentUser.email)}
+              </strong>
+            </span>
+            <span>•</span>
             <span>
               Student ID:{' '}
               <strong className="text-white font-mono">
@@ -1122,19 +1188,46 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <span className="text-blue-600 font-mono">{recentRides.length} Total</span>
             </h3>
 
+            {deleteFeedback && (
+              <div
+                data-testid="booking-delete-feedback"
+                className={`p-3 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                  deleteFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {deleteFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                )}
+                <span>{deleteFeedback.message}</span>
+              </div>
+            )}
+
             {recentRides.length > 0 ? (
-              <div className="space-y-2.5 max-h-56 overflow-y-auto">
+              <div className="space-y-2.5 max-h-56 overflow-y-auto" data-testid="booked-rides-list">
                 {recentRides.map((ride) => (
                   <div
                     key={ride.id}
+                    data-testid={`booked-ride-item-${ride.id}`}
                     className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between gap-3 text-xs"
                   >
-                    <div>
-                      <div className="font-bold text-slate-900 flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                         <span>{ride.scheduleDate}</span>
                         <span className="bg-blue-50 text-blue-700 px-1.5 py-0.2 rounded text-[10px] font-bold">
                           {ride.pickupTiming} / {ride.dropoffTiming}
                         </span>
+                        {ride.isCompleted && (
+                          <span
+                            data-testid={`ride-completed-badge-${ride.id}`}
+                            className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                          >
+                            Completed
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 truncate max-w-xs mt-0.5">
                         {ride.pickupAddress}{ride.destinationAddress ? ` → ${ride.destinationAddress}` : ''}
@@ -1142,9 +1235,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
 
                     <button
-                      onClick={() => handleCancelRide(ride.id)}
-                      className="text-slate-400 hover:text-rose-600 p-1.5 transition"
-                      title="Cancel Ride"
+                      type="button"
+                      onClick={() => handleCancelRide(ride)}
+                      disabled={Boolean(ride.isCompleted) || deletingRideId === ride.id}
+                      data-testid={`delete-booking-btn-${ride.id}`}
+                      className={`p-1.5 rounded-lg transition shrink-0 ${
+                        ride.isCompleted
+                          ? 'text-slate-300 cursor-not-allowed'
+                          : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer'
+                      }`}
+                      title={
+                        ride.isCompleted
+                          ? 'Completed rides cannot be deleted'
+                          : 'Delete Booking'
+                      }
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -1164,13 +1268,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <div className="flex items-center justify-between gap-2 flex-wrap mb-4">
               <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                 <Car className="w-5 h-5 text-emerald-600" />
-                Assigned Van & Live Status
+                Assigned Driver & Live Status
               </h2>
 
               {activeTrip ? (
                 <span
+                  data-testid="student-pickup-status-badge"
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
                     activeTrip.pickupStatusCode === 'completed' ||
+                    activeTrip.pickupStatusCode === 'dropped_off' ||
                     activeTrip.pickupStatusCode === 'picked_up' ||
                     activeTrip.pickupStatusCode === 'ride_in_progress' ||
                     activeTrip.pickupStatusCode === 'arrived_at_pickup'
@@ -1185,9 +1291,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       : 'bg-slate-100 text-slate-700 border-slate-200'
                   }`}
                 >
-                  {isDriverSharing && activeTrip.pickupStatusCode !== 'completed' && (
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                  )}
+                  {isDriverSharing &&
+                    activeTrip.pickupStatusCode !== 'completed' &&
+                    activeTrip.pickupStatusCode !== 'dropped_off' && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                    )}
                   <span>{activeTrip.pickupStatusLabel || pickupStatusLabel || 'Driver Assigned'}</span>
                 </span>
               ) : (
@@ -1199,60 +1307,69 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
             {activeTrip ? (
               <div className="space-y-4">
-                {/* Driver & Van details */}
-                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 bg-slate-900 text-white rounded-full flex items-center justify-center font-bold text-lg shadow-sm">
-                      {activeTrip.driver.name.charAt(0)}
-                    </div>
-                    <div>
-                      <div className="font-bold text-slate-900 text-base">{activeTrip.driver.name}</div>
-                      <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5 flex-wrap">
-                        <span>License: {activeTrip.driver.license}</span>
-                        <span>•</span>
-                        <span className="text-blue-600 font-semibold">
-                          Your Pickup Stop #{activeTrip.stopOrder}
-                          {activeTrip.totalStops && activeTrip.totalStops > 1
-                            ? ` of ${activeTrip.totalStops}`
-                            : ''}
-                        </span>
+                {/* Simplified Student-Facing Driver Info: Name, Number Plate, Phone Number ONLY */}
+                <div
+                  data-testid="student-driver-info-card"
+                  className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-12 h-12 bg-slate-900 text-white rounded-full flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
+                        {(formatDisplayName(activeTrip.driver.name) || 'D').charAt(0)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Assigned Driver
+                        </div>
+                        <div
+                          data-testid="student-driver-name"
+                          className="font-bold text-slate-900 text-base truncate"
+                        >
+                          {formatDisplayName(activeTrip.driver.name) || 'Not provided'}
+                        </div>
                       </div>
                     </div>
+
+                    {activeTrip.driver.phone?.trim() ? (
+                      <a
+                        href={`tel:${activeTrip.driver.phone.trim()}`}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm shrink-0"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        Call Driver
+                      </a>
+                    ) : null}
                   </div>
 
-                  <a
-                    href={`tel:${activeTrip.driver.phone}`}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                    Call Driver
-                  </a>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">
+                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
+                      <span className="text-[10px] text-slate-400 block font-semibold uppercase tracking-wider">
+                        Vehicle Number Plate
+                      </span>
+                      <strong
+                        data-testid="student-driver-plate"
+                        className="text-xs text-slate-800 block font-mono truncate mt-0.5"
+                      >
+                        {activeTrip.vehicle?.regNumber?.trim() || 'Not provided'}
+                      </strong>
+                    </div>
+
+                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
+                      <span className="text-[10px] text-slate-400 block font-semibold uppercase tracking-wider">
+                        Driver Phone Number
+                      </span>
+                      <strong
+                        data-testid="student-driver-phone"
+                        className="text-xs text-slate-800 block font-mono truncate mt-0.5"
+                      >
+                        {activeTrip.driver.phone?.trim() || 'Not provided'}
+                      </strong>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Genuine Driver Vehicle Details (never invented; shows "Not provided" when missing) */}
-                <div className="grid grid-cols-3 gap-3 text-center">
-                  <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                    <span className="text-[10px] text-slate-400 block font-medium">Vehicle</span>
-                    <strong className="text-xs text-slate-800 block truncate">
-                      {activeTrip.vehicle?.model?.trim() || 'Not provided'}
-                    </strong>
-                  </div>
-                  <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                    <span className="text-[10px] text-slate-400 block font-medium">Plate</span>
-                    <strong className="text-xs text-slate-800 block font-mono truncate">
-                      {activeTrip.vehicle?.regNumber?.trim() || 'Not provided'}
-                    </strong>
-                  </div>
-                  <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                    <span className="text-[10px] text-slate-400 block font-medium">Color</span>
-                    <strong className="text-xs text-slate-800 block truncate">
-                      {activeTrip.vehicle?.color?.trim() || 'Not provided'}
-                    </strong>
-                  </div>
-                </div>
-
-                {/* Real-Time Pickup Progress & Sequential ETA Card */}
-                {isDriverSharing && activeTrip.liveTracking ? (
+                {/* Real-Time Pickup & Drop-Off Progress Card */}
+                {isDriverSharing && activeTrip.liveTracking && activeTrip.pickupStatusCode !== 'dropped_off' ? (
                   <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow shrink-0">
@@ -1263,12 +1380,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           {activeTrip.pickupStatusLabel || 'Driver Live On Road'}
                         </div>
                         <div className="text-xs text-emerald-700">
-                          {activeTrip.pickupStatusCode === 'picking_up_other' && activeTrip.stopsAheadCount && activeTrip.stopsAheadCount > 0
+                          {activeTrip.liveTracking.gpsStatus === 'paused'
+                            ? 'Driver GPS signal paused temporarily (waiting for reconnect)...'
+                            : activeTrip.pickupStatusCode === 'picking_up_other' && activeTrip.stopsAheadCount && activeTrip.stopsAheadCount > 0
                             ? `${activeTrip.stopsAheadCount} scheduled pickup${activeTrip.stopsAheadCount > 1 ? 's' : ''} ahead on route • Est. pickup: ${activeTrip.scheduledPickupTime || selectedPickupTiming}`
+                            : activeTrip.pickupStatusCode === 'approaching_pickup' ||
+                              activeTrip.pickupStatusCode === 'driver_approaching'
+                            ? 'Your driver has marked approaching and is heading to your pickup.'
                             : activeTrip.pickupStatusCode === 'arrived_at_pickup'
                             ? 'Your assigned van has reached your pickup location.'
                             : activeTrip.pickupStatusCode === 'picked_up'
-                            ? 'You are on board. Waiting for route departure.'
+                            ? 'You are on board. Heading toward your destination.'
                             : activeTrip.pickupStatusCode === 'ride_in_progress'
                             ? 'On road toward your drop-off destination.'
                             : activeTrip.liveTracking.etaUnavailableReason
@@ -1296,10 +1418,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 ) : (
                   <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-start justify-between gap-3 text-xs text-slate-700">
                     <div className="flex items-start gap-3">
-                      <AlertCircle className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
+                      {activeTrip.pickupStatusCode === 'dropped_off' || activeTrip.pickupStatusCode === 'completed' ? (
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
+                      )}
                       <div>
                         <strong className="font-bold block text-slate-900">
-                          {activeTrip.pickupStatusCode === 'completed'
+                          {activeTrip.pickupStatusCode === 'dropped_off'
+                            ? 'Dropped Off'
+                            : activeTrip.pickupStatusCode === 'completed'
                             ? 'Trip Completed'
                             : activeTrip.pickupStatusCode === 'arrived_at_pickup'
                             ? 'Driver has arrived at your pickup'
@@ -1309,12 +1437,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             ? 'Ride in Progress'
                             : activeTrip.pickupStatusCode === 'picking_up_other'
                             ? 'Driver is picking up another student'
-                            : activeTrip.pickupStatusCode === 'approaching_pickup'
-                            ? 'Driver is approaching your pickup'
+                            : activeTrip.pickupStatusCode === 'approaching_pickup' ||
+                              activeTrip.pickupStatusCode === 'driver_approaching'
+                            ? 'Driver is Approaching'
                             : 'Driver Assigned • Live GPS offline'}
                         </strong>
                         <p className="mt-0.5 text-slate-600">
-                          {activeTrip.pickupStatusCode === 'completed'
+                          {activeTrip.pickupStatusCode === 'dropped_off'
+                            ? activeTrip.droppedAt
+                              ? `You were automatically marked dropped off at your verified destination (${new Date(
+                                  activeTrip.droppedAt
+                                ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}).`
+                              : 'You have been marked dropped off at your verified destination.'
+                            : activeTrip.pickupStatusCode === 'completed'
                             ? `Your scheduled ${activeTrip.timing} ride has been marked completed.`
                             : activeTrip.pickupStatusCode === 'picking_up_other'
                             ? `Scheduled pickup: ${activeTrip.scheduledPickupTime || selectedPickupTiming}. Live ETA unavailable until driver GPS is active.`
@@ -1322,16 +1457,21 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             ? 'Please meet your driver at your confirmed pickup location.'
                             : activeTrip.pickupStatusCode === 'picked_up'
                             ? 'You are on board your assigned van.'
+                            : activeTrip.pickupStatusCode === 'approaching_pickup' ||
+                              activeTrip.pickupStatusCode === 'driver_approaching'
+                            ? 'Your driver is approaching your pickup point. Please be ready.'
                             : `Scheduled pickup: ${activeTrip.scheduledPickupTime || selectedPickupTiming}. Live van marker and ETA will appear once your driver shares live GPS.`}
                         </p>
                       </div>
                     </div>
-                    {activeTrip.scheduledPickupTime && activeTrip.pickupStatusCode !== 'completed' && (
-                      <div className="text-right shrink-0">
-                        <div className="text-[10px] uppercase font-bold text-slate-400">Est. Pickup</div>
-                        <div className="text-sm font-extrabold text-slate-800">{activeTrip.scheduledPickupTime}</div>
-                      </div>
-                    )}
+                    {activeTrip.scheduledPickupTime &&
+                      activeTrip.pickupStatusCode !== 'completed' &&
+                      activeTrip.pickupStatusCode !== 'dropped_off' && (
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] uppercase font-bold text-slate-400">Est. Pickup</div>
+                          <div className="text-sm font-extrabold text-slate-800">{activeTrip.scheduledPickupTime}</div>
+                        </div>
+                      )}
                   </div>
                 )}
               </div>
@@ -1402,6 +1542,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
 
             <form onSubmit={handleSaveProfile} className="space-y-4 pt-4">
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 flex items-center justify-between">
+                <span className="font-bold uppercase text-slate-500">Account Email</span>
+                <span className="font-mono text-slate-800 lowercase">{formatDisplayEmail(currentUser.email)}</span>
+              </div>
               <div>
                 <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Full Name</label>
                 <input
@@ -1645,6 +1789,60 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* DELETE BOOKING CONFIRMATION MODAL */}
+      {deleteConfirmRide && (
+        <div
+          data-testid="delete-booking-confirm-modal"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Delete Ride Booking?</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  This will permanently remove your booking for{' '}
+                  <strong className="text-slate-800">{deleteConfirmRide.scheduleDate}</strong> ({deleteConfirmRide.pickupTiming} / {deleteConfirmRide.dropoffTiming}).
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+              <div className="font-semibold text-slate-900 truncate">
+                Pickup: {deleteConfirmRide.pickupAddress}
+              </div>
+              {deleteConfirmRide.destinationAddress && (
+                <div className="text-slate-500 truncate">
+                  Destination: {deleteConfirmRide.destinationAddress}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={deletingRideId !== null}
+                onClick={() => setDeleteConfirmRide(null)}
+                data-testid="cancel-delete-booking-btn"
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                Keep Booking
+              </button>
+              <button
+                type="button"
+                disabled={deletingRideId !== null}
+                onClick={confirmDeleteRide}
+                data-testid="confirm-delete-booking-btn"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {deletingRideId !== null ? 'Deleting...' : 'Delete Booking'}
               </button>
             </div>
           </div>

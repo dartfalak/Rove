@@ -504,21 +504,10 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     if (savingVehicle) return;
     setVehicleError(null);
 
-    const model = vehicleForm.model.trim();
     const registrationNumber = vehicleForm.registrationNumber.trim().toUpperCase();
-    const color = vehicleForm.color.trim();
-    const capacity = Number(vehicleForm.capacity);
 
-    if (!model) {
-      setVehicleError('Please enter your vehicle model.');
-      return;
-    }
     if (!registrationNumber) {
       setVehicleError('Please enter your vehicle registration / plate number.');
-      return;
-    }
-    if (!vehicleForm.capacity.trim() || isNaN(capacity) || capacity < 1 || capacity > 60) {
-      setVehicleError('Please enter a valid seating capacity between 1 and 60.');
       return;
     }
 
@@ -530,7 +519,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           'Content-Type': 'application/json',
           'x-uniride-user': currentUser.uid,
         },
-        body: JSON.stringify({ model, registrationNumber, color, capacity }),
+        body: JSON.stringify({ registrationNumber }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -539,7 +528,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       }
       setVehicle(data.vehicle || null);
       setShowVehicleModal(false);
-      setActionSuccess('Vehicle details saved and linked to your driver account.');
+      setActionSuccess('Vehicle plate number saved and linked to your driver account.');
       await fetchDriverData(selectedDate);
       setTimeout(() => setActionSuccess(null), 4000);
     } catch {
@@ -1048,7 +1037,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
             <div>
               <h3 className="text-base font-bold text-slate-900">My Vehicle Details</h3>
               <p className="text-xs text-slate-500">
-                Only vehicle information you enter is shown to your assigned students.
+                Only your vehicle plate number is shown to your assigned students.
               </p>
             </div>
           </div>
@@ -1078,22 +1067,8 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Vehicle Model
-            </div>
-            <div
-              data-testid="driver-vehicle-model"
-              className={`text-sm font-bold mt-0.5 truncate ${
-                vehicle?.model?.trim() ? 'text-slate-900' : 'text-slate-400 italic'
-              }`}
-            >
-              {vehicle?.model?.trim() || 'Not provided'}
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+        <div className="pt-4">
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 max-w-sm">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Plate Number
             </div>
@@ -1104,34 +1079,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
               }`}
             >
               {vehicle?.registrationNumber?.trim() || 'Not provided'}
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Color
-            </div>
-            <div
-              data-testid="driver-vehicle-color"
-              className={`text-sm font-bold mt-0.5 truncate ${
-                vehicle?.color?.trim() ? 'text-slate-900' : 'text-slate-400 italic'
-              }`}
-            >
-              {vehicle?.color?.trim() || 'Not provided'}
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Seating Capacity
-            </div>
-            <div
-              data-testid="driver-vehicle-capacity"
-              className={`text-sm font-bold mt-0.5 truncate ${
-                vehicle?.capacity ? 'text-slate-900' : 'text-slate-400 italic'
-              }`}
-            >
-              {vehicle?.capacity ? `${vehicle.capacity} Seats` : 'Not provided'}
             </div>
           </div>
         </div>
@@ -2012,21 +1959,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Vehicle Model <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={vehicleForm.model}
-                  onChange={(e) => setVehicleForm((f) => ({ ...f, model: e.target.value }))}
-                  placeholder="e.g. Toyota HiAce Commuter"
-                  data-testid="vehicle-input-model"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
                   Registration / Plate Number <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -2040,39 +1972,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                   data-testid="vehicle-input-plate"
                   className="w-full px-3 py-2 text-sm font-mono uppercase border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                 />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Vehicle Color
-                  </label>
-                  <input
-                    type="text"
-                    value={vehicleForm.color}
-                    onChange={(e) => setVehicleForm((f) => ({ ...f, color: e.target.value }))}
-                    placeholder="Optional (e.g. Silver)"
-                    data-testid="vehicle-input-color"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Seating Capacity <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    max={60}
-                    value={vehicleForm.capacity}
-                    onChange={(e) => setVehicleForm((f) => ({ ...f, capacity: e.target.value }))}
-                    placeholder="e.g. 14"
-                    data-testid="vehicle-input-capacity"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  />
-                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">

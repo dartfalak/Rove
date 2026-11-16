@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Clock,
   MapPin,
@@ -89,6 +90,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [recentRides, setRecentRides] = useState<any[]>([]);
   const [deleteConfirmRide, setDeleteConfirmRide] = useState<any | null>(null);
   const [deletingRideId, setDeletingRideId] = useState<number | null>(null);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const [deleteFeedback, setDeleteFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
@@ -607,6 +609,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const handleCancelRide = (ride: any) => {
     setDeleteFeedback(null);
+    setDeleteModalError(null);
     if (ride?.isCompleted) {
       setDeleteFeedback({
         type: 'error',
@@ -622,6 +625,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     const targetRide = deleteConfirmRide;
     setDeletingRideId(targetRide.id);
     setDeleteFeedback(null);
+    setDeleteModalError(null);
     setBookingError(null);
     try {
       const token =
@@ -638,9 +642,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const errMsg = data.error || 'Unable to delete ride booking.';
+        setDeleteModalError(errMsg);
         setDeleteFeedback({ type: 'error', message: errMsg });
         setBookingError(errMsg);
-        setDeleteConfirmRide(null);
         return;
       }
 
@@ -652,8 +656,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         setPickupStatusLabel(null);
         setRoutePoints([]);
         setRouteInfo(null);
+        setRouteUnavailableReason(null);
       }
       setDeleteConfirmRide(null);
+      setDeleteModalError(null);
       setDeleteFeedback({
         type: 'success',
         message: data.message || 'Booking deleted successfully.',
@@ -663,11 +669,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       await fetchSchedule(selectedDate);
     } catch (err) {
       console.error('Cancel ride error:', err);
+      const errMsg = 'Network error while deleting booking. Please try again.';
+      setDeleteModalError(errMsg);
       setDeleteFeedback({
         type: 'error',
-        message: 'Network error while deleting booking. Please try again.',
+        message: errMsg,
       });
-      setDeleteConfirmRide(null);
     } finally {
       setDeletingRideId(null);
     }
@@ -782,13 +789,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             Welcome, {formatDisplayName(currentUser.fullName)}
           </h1>
           <p className="text-slate-300 text-sm mt-1 flex flex-wrap items-center gap-3">
-            <span>
-              Email:{' '}
-              <strong className="text-white lowercase">
-                {formatDisplayEmail(currentUser.email)}
-              </strong>
-            </span>
-            <span>•</span>
             <span>
               Student ID:{' '}
               <strong className="text-white font-mono">
@@ -1214,7 +1214,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     data-testid={`booked-ride-item-${ride.id}`}
                     className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between gap-3 text-xs"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                         <span>{ride.scheduleDate}</span>
                         <span className="bg-blue-50 text-blue-700 px-1.5 py-0.2 rounded text-[10px] font-bold">
@@ -1229,7 +1229,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate max-w-xs mt-0.5">
+                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
                         {ride.pickupAddress}{ride.destinationAddress ? ` → ${ride.destinationAddress}` : ''}
                       </div>
                     </div>
@@ -1239,10 +1239,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       onClick={() => handleCancelRide(ride)}
                       disabled={Boolean(ride.isCompleted) || deletingRideId === ride.id}
                       data-testid={`delete-booking-btn-${ride.id}`}
-                      className={`p-1.5 rounded-lg transition shrink-0 ${
+                      aria-label="Delete Booking"
+                      className={`p-2 rounded-lg transition shrink-0 ${
                         ride.isCompleted
                           ? 'text-slate-300 cursor-not-allowed'
-                          : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer'
+                          : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50 cursor-pointer'
                       }`}
                       title={
                         ride.isCompleted
@@ -1794,60 +1795,87 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
         </div>
       )}
-      {/* DELETE BOOKING CONFIRMATION MODAL */}
-      {deleteConfirmRide && (
-        <div
-          data-testid="delete-booking-confirm-modal"
-          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
-                <Trash2 className="w-5 h-5" />
+      {/* DELETE BOOKING CONFIRMATION MODAL (Portaled to document.body above map/header layers) */}
+      {deleteConfirmRide &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-testid="delete-booking-confirm-modal"
+            onClick={() => {
+              if (deletingRideId === null) {
+                setDeleteConfirmRide(null);
+                setDeleteModalError(null);
+              }
+            }}
+            className="fixed inset-0 z-[9999] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Delete Ride Booking?</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    This will permanently remove your booking for{' '}
+                    <strong className="text-slate-800">{deleteConfirmRide.scheduleDate}</strong> ({deleteConfirmRide.pickupTiming} / {deleteConfirmRide.dropoffTiming}).
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Delete Ride Booking?</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  This will permanently remove your booking for{' '}
-                  <strong className="text-slate-800">{deleteConfirmRide.scheduleDate}</strong> ({deleteConfirmRide.pickupTiming} / {deleteConfirmRide.dropoffTiming}).
-                </p>
-              </div>
-            </div>
 
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
-              <div className="font-semibold text-slate-900 truncate">
-                Pickup: {deleteConfirmRide.pickupAddress}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+                <div className="font-semibold text-slate-900 truncate">
+                  Pickup: {deleteConfirmRide.pickupAddress}
+                </div>
+                {deleteConfirmRide.destinationAddress && (
+                  <div className="text-slate-500 truncate">
+                    Destination: {deleteConfirmRide.destinationAddress}
+                  </div>
+                )}
               </div>
-              {deleteConfirmRide.destinationAddress && (
-                <div className="text-slate-500 truncate">
-                  Destination: {deleteConfirmRide.destinationAddress}
+
+              {deleteModalError && (
+                <div
+                  data-testid="delete-modal-error"
+                  className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{deleteModalError}</span>
                 </div>
               )}
-            </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                disabled={deletingRideId !== null}
-                onClick={() => setDeleteConfirmRide(null)}
-                data-testid="cancel-delete-booking-btn"
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
-              >
-                Keep Booking
-              </button>
-              <button
-                type="button"
-                disabled={deletingRideId !== null}
-                onClick={confirmDeleteRide}
-                data-testid="confirm-delete-booking-btn"
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50"
-              >
-                {deletingRideId !== null ? 'Deleting...' : 'Delete Booking'}
-              </button>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={deletingRideId !== null}
+                  onClick={() => {
+                    setDeleteConfirmRide(null);
+                    setDeleteModalError(null);
+                  }}
+                  data-testid="cancel-delete-booking-btn"
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  Keep Booking
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingRideId !== null}
+                  onClick={confirmDeleteRide}
+                  data-testid="confirm-delete-booking-btn"
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {deletingRideId !== null ? 'Deleting...' : 'Delete Booking'}
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

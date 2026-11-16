@@ -1796,17 +1796,15 @@ app.put('/api/driver/vehicle', authenticateUser, requireDriver, async (req: Auth
     const { model, registrationNumber, color, capacity } = req.body;
 
     const cleanReg = typeof registrationNumber === 'string' ? registrationNumber.toUpperCase().trim() : '';
-    const cleanModel = typeof model === 'string' ? model.trim() : '';
-    const cleanColor = typeof color === 'string' ? color.trim() : '';
-    const cleanCapacity = Number(capacity);
+    const hasModel = typeof model === 'string';
+    const hasColor = typeof color === 'string';
+    const hasCapacity = capacity !== undefined && capacity !== null && String(capacity).trim() !== '';
+    const parsedCapacity = hasCapacity ? Number(capacity) : undefined;
 
     if (!cleanReg) {
       return res.status(400).json({ error: 'Vehicle registration / plate number is required.' });
     }
-    if (!cleanModel) {
-      return res.status(400).json({ error: 'Vehicle model is required.' });
-    }
-    if (isNaN(cleanCapacity) || cleanCapacity < 1 || cleanCapacity > 60) {
+    if (parsedCapacity !== undefined && (isNaN(parsedCapacity) || parsedCapacity < 1 || parsedCapacity > 60)) {
       return res.status(400).json({ error: 'Vehicle capacity must be between 1 and 60 seats.' });
     }
 
@@ -1837,15 +1835,16 @@ app.put('/api/driver/vehicle', authenticateUser, requireDriver, async (req: Auth
 
     let savedVehicle;
     if (existingForDriver.length > 0) {
+      const existing = existingForDriver[0];
       const [updated] = await db
         .update(vehicles)
         .set({
           registrationNumber: cleanReg,
-          model: cleanModel,
-          color: cleanColor,
-          capacity: cleanCapacity,
+          model: hasModel ? model.trim() : existing.model,
+          color: hasColor ? color.trim() : existing.color,
+          capacity: parsedCapacity ?? existing.capacity,
         })
-        .where(eq(vehicles.id, existingForDriver[0].id))
+        .where(eq(vehicles.id, existing.id))
         .returning();
       savedVehicle = updated;
     } else {
@@ -1854,9 +1853,9 @@ app.put('/api/driver/vehicle', authenticateUser, requireDriver, async (req: Auth
         .values({
           driverId: driver.id,
           registrationNumber: cleanReg,
-          model: cleanModel,
-          color: cleanColor,
-          capacity: cleanCapacity,
+          model: hasModel ? model.trim() : '',
+          color: hasColor ? color.trim() : '',
+          capacity: parsedCapacity ?? 14,
         })
         .returning();
       savedVehicle = inserted;

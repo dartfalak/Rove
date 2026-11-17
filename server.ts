@@ -47,6 +47,7 @@ import {
 } from './src/server/sharedRouteService.ts';
 import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from './src/utils/pakistanBoundary.ts';
 import { validatePakistaniPhone } from './src/utils/phoneValidation.ts';
+import { calculatePickupTimeOneHourBefore } from './src/utils/rideScheduleHelper.ts';
 
 dotenv.config();
 
@@ -1056,7 +1057,7 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
     const dLng = rawDestLng;
     const isConfirmed = isLocationConfirmed !== undefined ? Boolean(isLocationConfirmed) : Boolean(student.isLocationConfirmed);
 
-    // Check existing
+    // Authoritative backend pickup calculation: Pickup Time = Class Start Time - 1 Hour
     const existing = await db
       .select()
       .from(dailySchedules)
@@ -1067,15 +1068,21 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
         )
       );
 
+    const effectiveClassStartTime =
+      (typeof classStartTime === 'string' && classStartTime.trim()) ||
+      existing[0]?.classStartTime ||
+      '8:00 AM';
+    const calculatedPickupTiming = calculatePickupTimeOneHourBefore(effectiveClassStartTime);
+
     let savedSchedule;
 
     if (existing.length > 0) {
       const [updated] = await db
         .update(dailySchedules)
         .set({
-          pickupTiming: pickupTiming || existing[0].pickupTiming,
+          pickupTiming: calculatedPickupTiming,
           dropoffTiming: dropoffTiming || existing[0].dropoffTiming,
-          classStartTime: classStartTime || existing[0].classStartTime || '8:00 AM',
+          classStartTime: effectiveClassStartTime,
           pickupAddress: pickupAddress || existing[0].pickupAddress,
           pickupArea: pickupArea || existing[0].pickupArea,
           pickupLat: pLat,
@@ -1097,9 +1104,9 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
         .values({
           studentId: student.id,
           scheduleDate: targetDate,
-          pickupTiming: pickupTiming || '8:00 AM',
+          pickupTiming: calculatedPickupTiming,
           dropoffTiming: dropoffTiming || '3:00 PM',
-          classStartTime: classStartTime || '8:00 AM',
+          classStartTime: effectiveClassStartTime,
           pickupAddress: pickupAddress || student.homeAddress,
           pickupArea: pickupArea || student.pickupArea,
           pickupLat: pLat,
@@ -1141,7 +1148,7 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
     broadcastAllDriversIncomingSync('ride:requested').catch(() => {});
 
     res.json({
-      message: 'Ride request submitted successfully and is awaiting driver acceptance.',
+      message: `Ride booked successfully for your ${effectiveClassStartTime} class (Pickup at ${calculatedPickupTiming}).`,
       schedule: savedSchedule,
     });
   } catch (err: any) {

@@ -30,6 +30,7 @@ import { TransportationMap, MapMarker } from './TransportationMap.tsx';
 import { useRealtimeSync } from '../utils/realtimeClient.ts';
 import { formatDisplayEmail, formatDisplayName } from '../utils/formatters.ts';
 import { driverGpsSession, GpsMode, GpsSessionSnapshot } from '../utils/gpsSession.ts';
+import { calculatePickupTimeOneHourBefore } from '../utils/rideScheduleHelper.ts';
 
 interface DriverDashboardProps {
   currentUser: User;
@@ -1367,7 +1368,15 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                             >
                               {trip.tripType === 'pickup' ? 'Pickup' : 'Drop-off'}
                             </span>
-                            <span className="font-bold text-slate-800">{trip.timing}</span>
+                            <span className="font-bold text-slate-800">
+                              {trip.tripType === 'pickup'
+                                ? (() => {
+                                    const shiftClassTime =
+                                      trip.stops?.[0]?.student?.classStartTime || trip.timing;
+                                    return `${calculatePickupTimeOneHourBefore(shiftClassTime)} (${shiftClassTime} Class)`;
+                                  })()
+                                : trip.timing}
+                            </span>
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                                 trip.status === 'on_the_way'

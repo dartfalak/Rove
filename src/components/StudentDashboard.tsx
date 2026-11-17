@@ -29,6 +29,7 @@ import { GoogleMapsLocationPickerModal } from './GoogleMapsLocationPickerModal.t
 import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from '../utils/pakistanBoundary.ts';
 import {
   CLASS_START_TIMES,
+  calculatePickupTimeOneHourBefore,
   calculateSmartPickupSchedule,
 } from '../utils/rideScheduleHelper.ts';
 import { useRealtimeSync } from '../utils/realtimeClient.ts';
@@ -57,7 +58,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(null);
   const [selectedClassStartTime, setSelectedClassStartTime] = useState<string>('8:00 AM');
-  const [selectedPickupTiming, setSelectedPickupTiming] = useState<string>('8:00 AM');
+  const [selectedPickupTiming, setSelectedPickupTiming] = useState<string>(() =>
+    calculatePickupTimeOneHourBefore('8:00 AM')
+  );
   const [selectedDropoffTiming, setSelectedDropoffTiming] = useState<string>('3:00 PM');
 
   // Route points & metrics for Live Transportation Route Map
@@ -92,8 +95,31 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [deletingRideId, setDeletingRideId] = useState<number | null>(null);
   const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const [deleteFeedback, setDeleteFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const deleteFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      if (deleteFeedbackTimerRef.current) clearTimeout(deleteFeedbackTimerRef.current);
+      if (saveSuccessTimerRef.current) clearTimeout(saveSuccessTimerRef.current);
+    };
+  }, []);
+
+  const showDeleteFeedback = (type: 'success' | 'error', message: string) => {
+    if (deleteFeedbackTimerRef.current) {
+      clearTimeout(deleteFeedbackTimerRef.current);
+      deleteFeedbackTimerRef.current = null;
+    }
+    setDeleteFeedback({ type, message });
+    if (type === 'success') {
+      deleteFeedbackTimerRef.current = setTimeout(() => {
+        setDeleteFeedback(null);
+        deleteFeedbackTimerRef.current = null;
+      }, 3000);
+    }
+  };
 
   // Quick Locate Me using Browser Geolocation API with high accuracy & fresh reading
   const handleQuickLocateMe = () => {
@@ -595,10 +621,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         throw new Error(data.error || 'Failed to book ride');
       }
 
-      setSaveSuccess(`Ride booked successfully for your ${selectedClassStartTime} class! Suggested pickup: ${activeScheduleCalc.suggestedPickupTime} (Arrival target: ${activeScheduleCalc.targetArrivalTime}).`);
+      const scheduledPickup =
+        data.schedule?.pickupTiming || calculatePickupTimeOneHourBefore(selectedClassStartTime);
+      setSaveSuccess(
+        `Ride booked successfully for your ${selectedClassStartTime} class! Scheduled pickup: ${scheduledPickup} (1 hour before class).`
+      );
+      if (saveSuccessTimerRef.current) clearTimeout(saveSuccessTimerRef.current);
+      saveSuccessTimerRef.current = setTimeout(() => {
+        setSaveSuccess(null);
+        saveSuccessTimerRef.current = null;
+      }, 5000);
       await fetchSchedule(selectedDate);
       fetchDrivingRoute(effectiveLat, effectiveLng, destinationLat, destinationLng);
-      setTimeout(() => setSaveSuccess(null), 5000);
     } catch (err: any) {
       console.error('Failed to save schedule:', err);
       setBookingError(err.message || 'Failed to book ride');
@@ -608,13 +642,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   };
 
   const handleCancelRide = (ride: any) => {
+    if (deleteFeedbackTimerRef.current) {
+      clearTimeout(deleteFeedbackTimerRef.current);
+      deleteFeedbackTimerRef.current = null;
+    }
     setDeleteFeedback(null);
     setDeleteModalError(null);
     if (ride?.isCompleted) {
-      setDeleteFeedback({
-        type: 'error',
-        message: 'Completed rides cannot be deleted so your ride history stays preserved.',
-      });
+      showDeleteFeedback(
+        'error',
+        'Completed rides cannot be deleted so your ride history stays preserved.'
+      );
       return;
     }
     setDeleteConfirmRide(ride);
@@ -627,6 +665,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setDeleteFeedback(null);
     setDeleteModalError(null);
     setBookingError(null);
+    setSaveSuccess(null);
     try {
       const token =
         localStorage.getItem('rove_auth_token') ||
@@ -643,8 +682,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       if (!res.ok) {
         const errMsg = data.error || 'Unable to delete ride booking.';
         setDeleteModalError(errMsg);
-        setDeleteFeedback({ type: 'error', message: errMsg });
-        setBookingError(errMsg);
+        showDeleteFeedback('error', errMsg);
         return;
       }
 
@@ -660,21 +698,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       }
       setDeleteConfirmRide(null);
       setDeleteModalError(null);
-      setDeleteFeedback({
-        type: 'success',
-        message: data.message || 'Booking deleted successfully.',
-      });
-      setSaveSuccess(data.message || 'Booking deleted successfully.');
-      setTimeout(() => setSaveSuccess(null), 4000);
+      showDeleteFeedback(
+        'success',
+        data.message || 'Booking deleted successfully and removed from active schedules.'
+      );
       await fetchSchedule(selectedDate);
     } catch (err) {
       console.error('Cancel ride error:', err);
       const errMsg = 'Network error while deleting booking. Please try again.';
       setDeleteModalError(errMsg);
-      setDeleteFeedback({
-        type: 'error',
-        message: errMsg,
-      });
+      showDeleteFeedback('error', errMsg);
     } finally {
       setDeletingRideId(null);
     }
@@ -734,7 +767,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       type: 'student',
       title: 'Your Pickup Location',
       subtitle: pickupAddress || pickupArea,
-      badge: scheduleCalc?.suggestedPickupTime || selectedPickupTiming,
+      badge: scheduleCalc?.suggestedPickupTime || calculatePickupTimeOneHourBefore(selectedClassStartTime),
     });
   }
 
@@ -1075,12 +1108,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         Rove Smart Scheduling Engine
                       </span>
                     </div>
-
-                    {scheduleCalc.trafficMultiplier > 1.0 && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                        <span>Morning Rush Factor (+25% buffer)</span>
-                      </span>
-                    )}
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                      Pickup = Class Start Time − 1 Hour
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
@@ -1093,19 +1123,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
                       <div className="text-[10px] text-slate-500 font-semibold uppercase">Est. Transit Time</div>
                       <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.travelMinutes} mins</div>
-                      <div className="text-[10px] text-slate-400">Traffic-adjusted</div>
+                      <div className="text-[10px] text-slate-400">Estimated travel</div>
                     </div>
 
                     <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
-                      <div className="text-[10px] text-slate-500 font-semibold uppercase">Campus Arrival</div>
-                      <div className="font-extrabold text-blue-700 text-sm mt-0.5">{scheduleCalc.targetArrivalTime}</div>
-                      <div className="text-[10px] text-blue-600 font-medium">15m before class</div>
+                      <div className="text-[10px] text-slate-500 font-semibold uppercase">Class Start Time</div>
+                      <div className="font-extrabold text-blue-700 text-sm mt-0.5">{selectedClassStartTime}</div>
+                      <div className="text-[10px] text-blue-600 font-medium">Selected shift</div>
                     </div>
                   </div>
 
                   <div className="pt-2 border-t border-blue-200/60 flex items-center justify-between text-xs font-semibold text-blue-900">
-                    <span>Calculated Suggested Pickup Time:</span>
-                    <span className="text-base font-extrabold text-blue-700 bg-white px-3 py-1 rounded-lg border border-blue-200 shadow-2xs">
+                    <span>Scheduled Pickup Time (1 hr before class):</span>
+                    <span
+                      data-testid="calculated-pickup-time"
+                      className="text-base font-extrabold text-blue-700 bg-white px-3 py-1 rounded-lg border border-blue-200 shadow-2xs"
+                    >
                       {scheduleCalc.suggestedPickupTime}
                     </span>
                   </div>
@@ -1308,7 +1341,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
             {activeTrip ? (
               <div className="space-y-4">
-                {/* Simplified Student-Facing Driver Info: Name, Number Plate, Phone Number ONLY */}
+                {/* Simplified Student-Facing Driver Info: Name and Number Plate ONLY + Call Driver */}
                 <div
                   data-testid="student-driver-info-card"
                   className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3"
@@ -1334,6 +1367,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     {activeTrip.driver.phone?.trim() ? (
                       <a
                         href={`tel:${activeTrip.driver.phone.trim()}`}
+                        data-testid="call-driver-link"
                         className="inline-flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm shrink-0"
                       >
                         <Phone className="w-3.5 h-3.5" />
@@ -1342,7 +1376,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     ) : null}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">
+                  <div className="pt-2 border-t border-slate-200/80">
                     <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
                       <span className="text-[10px] text-slate-400 block font-semibold uppercase tracking-wider">
                         Vehicle Number Plate
@@ -1352,18 +1386,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         className="text-xs text-slate-800 block font-mono truncate mt-0.5"
                       >
                         {activeTrip.vehicle?.regNumber?.trim() || 'Not provided'}
-                      </strong>
-                    </div>
-
-                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-semibold uppercase tracking-wider">
-                        Driver Phone Number
-                      </span>
-                      <strong
-                        data-testid="student-driver-phone"
-                        className="text-xs text-slate-800 block font-mono truncate mt-0.5"
-                      >
-                        {activeTrip.driver.phone?.trim() || 'Not provided'}
                       </strong>
                     </div>
                   </div>

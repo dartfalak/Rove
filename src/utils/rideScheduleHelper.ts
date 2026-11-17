@@ -120,7 +120,19 @@ export interface RideScheduleCalculation {
 }
 
 /**
- * Calculates estimated travel time, traffic factor, arrival buffer, and suggested pickup time
+ * Calculates scheduled pickup time as exactly 1 hour before the selected class start time.
+ * Examples:
+ * - 8:00 AM class -> 7:00 AM pickup
+ * - 10:00 AM class -> 9:00 AM pickup
+ * - 2:00 PM class -> 1:00 PM pickup
+ */
+export function calculatePickupTimeOneHourBefore(classStartTimeStr: string = '8:00 AM'): string {
+  const classMinutes = parseTimeToMinutes(classStartTimeStr || '8:00 AM');
+  return formatMinutesToTime(classMinutes - 60);
+}
+
+/**
+ * Calculates route distance, estimated transit time, and scheduled pickup time (Class Start Time - 1 Hour).
  */
 export function calculateSmartPickupSchedule(
   pickupLat: number,
@@ -135,31 +147,22 @@ export function calculateSmartPickupSchedule(
   // Class minutes from midnight
   const classMinutes = parseTimeToMinutes(classStartTimeStr);
 
-  // Check if morning rush hour traffic applies (7:15 AM to 9:30 AM arrival)
-  const isRushHour = classMinutes >= 450 && classMinutes <= 570; // 7:30 AM to 9:30 AM
-  const trafficMultiplier = isRushHour ? 1.25 : 1.0;
-
-  // Average city shuttle transit speed = 25 km/h
+  // Informational transit estimate (does not alter scheduled pickup time)
   const baseTravelMinutes = (roundedDist / 25) * 60;
-  const transitTime = Math.max(10, Math.ceil(baseTravelMinutes * trafficMultiplier));
+  const transitTime = Math.max(10, Math.ceil(baseTravelMinutes));
 
-  // Target arrival buffer: arrive 15 minutes before class
-  const arrivalBufferMinutes = 15;
-  const totalLeadMinutes = transitTime + arrivalBufferMinutes;
-
-  // Round suggested pickup time to nearest 5 minutes
-  const rawPickupMinutes = classMinutes - totalLeadMinutes;
-  const roundedPickupMinutes = Math.floor(rawPickupMinutes / 5) * 5;
-
-  const targetArrivalMinutes = classMinutes - arrivalBufferMinutes;
+  // Fixed policy: Pickup Time = Class Start Time - 1 Hour (no additional buffer)
+  const arrivalBufferMinutes = 0;
+  const totalLeadMinutes = 60;
+  const scheduledPickupTime = formatMinutesToTime(classMinutes - 60);
 
   return {
     distanceKm: roundedDist,
     travelMinutes: transitTime,
     arrivalBufferMinutes,
     totalLeadMinutes,
-    suggestedPickupTime: formatMinutesToTime(roundedPickupMinutes),
-    targetArrivalTime: formatMinutesToTime(targetArrivalMinutes),
-    trafficMultiplier,
+    suggestedPickupTime: scheduledPickupTime,
+    targetArrivalTime: formatMinutesToTime(classMinutes),
+    trafficMultiplier: 1.0,
   };
 }

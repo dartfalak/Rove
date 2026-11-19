@@ -171,13 +171,13 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       {label && (
-        <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+        <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5">
           {label}
         </label>
       )}
 
       <div className="relative flex items-center">
-        <MapPin className="w-4 h-4 text-blue-600 absolute left-3 pointer-events-none" />
+        <MapPin className="w-4 h-4 text-blue-600 dark:text-blue-400 absolute left-3 pointer-events-none" />
 
         <input
           type="text"
@@ -187,7 +187,7 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
             if (suggestions.length > 0) setIsOpen(true);
           }}
           placeholder={placeholder}
-          className="w-full pl-9 pr-20 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition shadow-2xs text-slate-800 placeholder-slate-400"
+          className="w-full pl-9 pr-20 py-2.5 text-sm bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition shadow-2xs text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
         />
 
         <div className="absolute right-2 flex items-center gap-1">
@@ -198,7 +198,7 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
                 setQuery('');
                 setSuggestions([]);
               }}
-              className="p-1 text-slate-400 hover:text-slate-600 rounded-md"
+              className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-md"
               title="Clear"
             >
               <X className="w-3.5 h-3.5" />
@@ -206,7 +206,7 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
           )}
 
           {loading ? (
-            <Loader2 className="w-4 h-4 text-blue-600 animate-spin mr-1" />
+            <Loader2 className="w-4 h-4 text-blue-600 dark:text-blue-400 animate-spin mr-1" />
           ) : (
             showCurrentLocationBtn && (
               <button
@@ -214,10 +214,10 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
                 onClick={handleDetectCurrentLocation}
                 disabled={detectingGps}
                 title="Detect Current Location via GPS"
-                className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition disabled:opacity-50"
+                className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-slate-800 rounded-lg transition disabled:opacity-50"
               >
                 {detectingGps ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
                 ) : (
                   <Navigation className="w-4 h-4" />
                 )}
@@ -228,13 +228,13 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
       </div>
 
       {errorMsg && (
-        <p className="text-[11px] text-amber-600 font-medium mt-1">{errorMsg}</p>
+        <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-1">{errorMsg}</p>
       )}
 
       {/* Autocomplete Dropdown */}
       {isOpen && suggestions.length > 0 && (
-        <div className="absolute left-0 right-0 top-full mt-1.5 bg-white rounded-xl shadow-xl border border-slate-200 z-50 overflow-hidden divide-y divide-slate-100 max-h-60 overflow-y-auto animate-in fade-in duration-100">
-          <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+        <div className="absolute left-0 right-0 top-full mt-1.5 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 z-50 overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 max-h-60 overflow-y-auto animate-in fade-in duration-100">
+          <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400 flex items-center justify-between">
             <span>Location Suggestions (Real Geocoder)</span>
             <span>{suggestions.length} places</span>
           </div>
@@ -244,15 +244,15 @@ export const LocationSearchInput: React.FC<LocationSearchInputProps> = ({
               key={item.id}
               type="button"
               onClick={() => handleSelectSuggestion(item)}
-              className="w-full px-3.5 py-2.5 text-left hover:bg-blue-50/70 transition flex items-start gap-2.5 group"
+              className="w-full px-3.5 py-2.5 text-left hover:bg-blue-50/70 dark:hover:bg-slate-800 transition flex items-start gap-2.5 group"
             >
-              <MapPin className="w-4 h-4 text-slate-400 group-hover:text-blue-600 shrink-0 mt-0.5 transition" />
+              <MapPin className="w-4 h-4 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0 mt-0.5 transition" />
               <div className="overflow-hidden">
-                <div className="text-xs font-bold text-slate-900 group-hover:text-blue-900 truncate">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 group-hover:text-blue-900 dark:group-hover:text-blue-300 truncate">
                   {item.primaryName}
                 </div>
                 {item.secondaryName && (
-                  <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                     {item.secondaryName}
                   </div>
                 )}

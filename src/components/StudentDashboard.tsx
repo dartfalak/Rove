@@ -91,12 +91,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [assignedDropoffTrip, setAssignedDropoffTrip] = useState<AssignedTrip | null>(null);
   const [pickupStatusLabel, setPickupStatusLabel] = useState<string | null>(null);
   const [recentRides, setRecentRides] = useState<any[]>([]);
+  const [currentScheduleForSelectedDate, setCurrentScheduleForSelectedDate] = useState<any | null>(null);
   const [deleteConfirmRide, setDeleteConfirmRide] = useState<any | null>(null);
   const [deletingRideId, setDeletingRideId] = useState<number | null>(null);
   const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
   const [deleteFeedback, setDeleteFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const deleteFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bookingSubmitLockRef = useRef<boolean>(false);
 
   const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
 
@@ -383,6 +385,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         }
 
         setPickupStatusLabel(data.pickupStatusLabel || null);
+        setCurrentScheduleForSelectedDate(
+          data.schedule && data.schedule.status !== 'cancelled' ? data.schedule : null
+        );
 
         if (data.schedule) {
           setSelectedClassStartTime(data.schedule.classStartTime || '8:00 AM');
@@ -535,6 +540,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   }, [assignedPickupTrip, assignedDropoffTrip, hasValidPickup, hasValidDestination, pickupLat, pickupLng, destinationLat, destinationLng]);
 
+  // Active non-cancelled booking check for selectedDate
+  const activeBookingForSelectedDate =
+    (currentScheduleForSelectedDate &&
+    currentScheduleForSelectedDate.scheduleDate === selectedDate &&
+    currentScheduleForSelectedDate.status !== 'cancelled'
+      ? currentScheduleForSelectedDate
+      : null) ||
+    recentRides.find((r) => r.scheduleDate === selectedDate && r.status !== 'cancelled') ||
+    null;
+  const isRideAlreadyBookedForDate = Boolean(activeBookingForSelectedDate);
+
   // Dynamic Journey Schedule Calculation (only computed when both pickup and destination are selected)
   const scheduleCalc =
     hasValidPickup && hasValidDestination
@@ -547,9 +563,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         )
       : null;
 
-  // 1-Click Ride Booking with strict location validation
+  // 1-Click Ride Booking with strict location validation & duplicate-booking guard
   const handleSaveSchedule = async () => {
-    if (saving) return;
+    if (saving || bookingSubmitLockRef.current || isRideAlreadyBookedForDate) return;
     setBookingError(null);
 
     // Validate pickup location existence: either in state or saved in profile
@@ -588,6 +604,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       selectedClassStartTime
     );
 
+    bookingSubmitLockRef.current = true;
     setSaving(true);
     setSaveSuccess(null);
     try {
@@ -618,7 +635,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 409) {
+          await fetchSchedule(selectedDate);
+        }
         throw new Error(data.error || 'Failed to book ride');
+      }
+
+      if (data.schedule) {
+        setCurrentScheduleForSelectedDate(data.schedule);
+        setRecentRides((prev) => {
+          const filtered = prev.filter((r) => r.id !== data.schedule.id);
+          return [data.schedule, ...filtered];
+        });
       }
 
       const scheduledPickup =
@@ -637,6 +665,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       console.error('Failed to save schedule:', err);
       setBookingError(err.message || 'Failed to book ride');
     } finally {
+      bookingSubmitLockRef.current = false;
       setSaving(false);
     }
   };
@@ -689,6 +718,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       // Immediately update UI without requiring page refresh
       setRecentRides((prev) => prev.filter((r) => r.id !== targetRide.id));
       if (targetRide.scheduleDate === selectedDate) {
+        setCurrentScheduleForSelectedDate(null);
         setAssignedPickupTrip(null);
         setAssignedDropoffTrip(null);
         setPickupStatusLabel(null);
@@ -805,26 +835,26 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
       {/* Top Banner / Student Identity */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-6 sm:p-8 shadow-xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="bg-gradient-to-r from-indigo-50 via-white to-blue-50 dark:from-slate-900 dark:via-indigo-950 dark:to-slate-900 text-slate-900 dark:text-white rounded-2xl p-6 sm:p-8 shadow-sm dark:shadow-xl border border-indigo-200/80 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-6 transition-colors duration-200">
         <div>
           <div className="flex items-center gap-3 flex-wrap mb-3">
             <img
               src="/rove-logo.webp"
               alt="Rove"
-              className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0"
+              className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0 ring-1 ring-slate-900/10 dark:ring-white/10"
             />
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-indigo-500/30">
-              <ShieldCheck className="w-4 h-4 text-indigo-400" />
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-indigo-200 dark:border-indigo-500/30">
+              <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               Student Transportation Dashboard
             </div>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
             Welcome, {formatDisplayName(currentUser.fullName)}
           </h1>
-          <p className="text-slate-300 text-sm mt-1 flex flex-wrap items-center gap-3">
+          <p className="text-slate-600 dark:text-slate-300 text-sm mt-1 flex flex-wrap items-center gap-3">
             <span>
               Student ID:{' '}
-              <strong className="text-white font-mono">
+              <strong className="text-slate-900 dark:text-white font-mono">
                 {studentProfile?.studentIdNumber || 'Not provided'}
               </strong>
             </span>
@@ -833,7 +863,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <span>•</span>
                 <span>
                   Gender:{' '}
-                  <strong className="text-white capitalize">
+                  <strong className="text-slate-900 dark:text-white capitalize">
                     {studentProfile.gender}
                   </strong>
                 </span>
@@ -843,7 +873,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <>
                 <span>•</span>
                 <span>
-                  Area: <strong className="text-white">{pickupArea}</strong>
+                  Area: <strong className="text-slate-900 dark:text-white">{pickupArea}</strong>
                 </span>
               </>
             )}
@@ -853,9 +883,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         <div className="flex items-center gap-3 self-start md:self-center">
           <button
             onClick={() => setShowProfileModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-medium transition backdrop-blur-sm border border-white/10"
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-indigo-50 text-slate-800 border border-slate-300 dark:bg-white/10 dark:hover:bg-white/20 dark:text-white rounded-xl text-xs font-medium transition backdrop-blur-sm dark:border-white/10 cursor-pointer"
           >
-            <Edit3 className="w-3.5 h-3.5 text-indigo-300" />
+            <Edit3 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
             Profile & Locations
           </button>
         </div>
@@ -865,14 +895,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         {/* LEFT COLUMN: Request Rides & Schedule Pickups */}
         <div className="lg:col-span-6 space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm transition-colors duration-200">
+            <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100 dark:border-slate-800 gap-3 flex-wrap">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <Calendar className="w-5 h-5 text-blue-600" />
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Calendar className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                   Request & Schedule Daily Ride
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Select pickup location, destination, and preferred timings for the day.
                 </p>
               </div>
@@ -883,71 +913,74 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   type="date"
                   value={selectedDate}
                   min={todayStr}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 bg-slate-50"
+                  onChange={(e) => {
+                    setSelectedDate(e.target.value);
+                    setCurrentScheduleForSelectedDate(null);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800"
                 />
               </div>
             </div>
 
-            {/* 1. SMART PICKUP LOCATION */}
+            {/* PICKUP LOCATION */}
             <div className="mb-6">
               <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-rose-500" />
-                  <span>1. Pickup Location</span>
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
+                  <span>Pickup Location</span>
                 </label>
 
                 {/* Accuracy Status Badge */}
                 {!hasValidPickup && !pickupAddress ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                     <span>No location selected</span>
                   </span>
                 ) : isLocationConfirmed ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     <span>Confirmed Doorstep Pin</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                    <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                     <span>Approximate GPS Area</span>
                   </span>
                 )}
               </div>
 
               {/* Interactive Pickup Location Card */}
-              <div className="w-full bg-white border border-slate-300 rounded-2xl p-4 shadow-xs hover:border-blue-500 transition-all">
+              <div className="w-full bg-white dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700 rounded-2xl p-4 shadow-xs hover:border-blue-500 dark:hover:border-blue-500 transition-all">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div
                     onClick={() => setIsMapPickerOpen(true)}
                     className="flex items-start gap-3 min-w-0 flex-1 cursor-pointer group"
                     title="Click to view or adjust exact doorstep pin"
                   >
-                    <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0 group-hover:bg-rose-100 group-hover:scale-105 transition shadow-2xs">
+                    <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 group-hover:bg-rose-100 dark:group-hover:bg-rose-900/50 group-hover:scale-105 transition shadow-2xs">
                       <MapPin className="w-5 h-5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm sm:text-base font-bold text-slate-900 truncate group-hover:text-blue-600 transition">
+                      <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition">
                         {pickupAddress || 'No pickup location selected'}
                       </div>
                       {hasValidPickup ? (
-                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs font-mono text-slate-500">
-                          <span className="bg-slate-100 px-2.5 py-0.5 rounded-md text-slate-700 font-semibold border border-slate-200">
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs font-mono text-slate-500 dark:text-slate-400">
+                          <span className="bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-md text-slate-700 dark:text-slate-300 font-semibold border border-slate-200 dark:border-slate-700">
                             {pickupLat.toFixed(5)}, {pickupLng.toFixed(5)}
                           </span>
                           {pickupArea && (
-                            <span className="text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 font-sans">
+                            <span className="text-blue-700 dark:text-blue-300 font-semibold bg-blue-50 dark:bg-blue-950/50 px-2 py-0.5 rounded-md border border-blue-100 dark:border-blue-800/70 font-sans">
                               {pickupArea}
                             </span>
                           )}
                           {gpsAccuracy !== null && (
-                            <span className="text-[11px] text-slate-500 font-sans">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-sans">
                               (Device GPS: ±{gpsAccuracy}m)
                             </span>
                           )}
                         </div>
                       ) : (
-                        <p className="text-xs text-slate-500 mt-1">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                           Click Locate Me or Choose on Map to set your pickup point.
                         </p>
                       )}
@@ -960,10 +993,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       type="button"
                       onClick={handleQuickLocateMe}
                       disabled={isLocatingQuick}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition shadow-2xs disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 active:bg-slate-300 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 rounded-xl text-xs font-bold transition shadow-2xs disabled:opacity-50 cursor-pointer"
                       title="Request fresh high-accuracy device GPS reading"
                     >
-                      <Crosshair className={`w-3.5 h-3.5 text-blue-600 ${isLocatingQuick ? 'animate-spin' : ''}`} />
+                      <Crosshair className={`w-3.5 h-3.5 text-blue-600 dark:text-blue-400 ${isLocatingQuick ? 'animate-spin' : ''}`} />
                       <span>{isLocatingQuick ? 'Locating...' : 'Locate Me'}</span>
                     </button>
 
@@ -981,46 +1014,46 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             </div>
 
-            {/* 2. SMART DESTINATION SYSTEM */}
+            {/* UNIVERSITY / DROP-OFF DESTINATION */}
             <div className="mb-6">
               <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  <Building className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>2. University / Drop-Off Destination</span>
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Building className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>University / Drop-Off Destination</span>
                 </label>
                 {destinationAddress ? (
                   isUsingRegularDest ? (
-                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                    <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
                       Saved Regular University
                     </span>
                   ) : (
-                    <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
+                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
                       Custom Booking Destination
                     </span>
                   )
                 ) : (
-                  <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700">
                     Not selected
                   </span>
                 )}
               </div>
 
-              <div className="w-full bg-white border border-slate-300 rounded-2xl p-4 shadow-xs">
+              <div className="w-full bg-white dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700 rounded-2xl p-4 shadow-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-start gap-3 min-w-0 flex-1">
-                    <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center shrink-0 shadow-2xs">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 shadow-2xs">
                       <Building className="w-5 h-5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                      <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
                         {destinationAddress || 'No university / destination selected'}
                       </div>
                       {hasValidDestination ? (
-                        <div className="text-xs text-slate-500 mt-1 font-mono">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono">
                           Coordinates: {destinationLat.toFixed(5)}, {destinationLng.toFixed(5)}
                         </div>
                       ) : (
-                        <p className="text-xs text-slate-500 mt-1">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                           Select your university campus or pin your exact drop-off point on the map.
                         </p>
                       )}
@@ -1039,7 +1072,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             saveAsDefault: false,
                           })
                         }
-                        className="inline-flex items-center justify-center gap-1 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition"
+                        className="inline-flex items-center justify-center gap-1 px-3 py-2 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold transition cursor-pointer"
                         title="Revert to your saved regular university for this booking"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
@@ -1053,7 +1086,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         setDestinationSaveAsDefault(!hasSavedRegularDest);
                         setIsDestinationModalOpen(true);
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 border border-slate-300 hover:border-indigo-300 rounded-xl text-xs font-bold transition shadow-2xs shrink-0 cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:text-indigo-700 dark:hover:text-indigo-300 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 hover:border-indigo-300 dark:hover:border-indigo-700 rounded-xl text-xs font-bold transition shadow-2xs shrink-0 cursor-pointer"
                       title="Search or pin university / destination"
                     >
                       <Search className="w-3.5 h-3.5" />
@@ -1064,19 +1097,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             </div>
 
-            {/* 3. AUTOMATIC SCHEDULED PICKUP SYSTEM */}
-            <div className="mb-6">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center justify-between">
+            {/* FIRST: CLASS START TIME */}
+            <div className="mb-6" data-testid="section-class-start-time">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2 flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-blue-600" />
-                  <span>3. Class Start Time</span>
+                  <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>Class Start Time</span>
                 </span>
-                <span className="text-[11px] text-blue-600 font-semibold lowercase">
+                <span className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold lowercase">
                   Asia/Karachi PKT
                 </span>
               </label>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {CLASS_START_TIMES.map((item) => {
                   const isSelected = selectedClassStartTime === item.time;
                   return (
@@ -1084,75 +1117,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       key={item.time}
                       type="button"
                       onClick={() => setSelectedClassStartTime(item.time)}
-                      className={`p-3 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${
+                      className={`p-3 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 cursor-pointer ${
                         isSelected
-                          ? 'border-blue-600 bg-blue-50/70 text-blue-900 shadow-sm ring-2 ring-blue-500/20'
-                          : 'border-slate-200 hover:border-slate-300 bg-white text-slate-700'
+                          ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 shadow-sm ring-2 ring-blue-500/20'
+                          : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
                       }`}
                     >
-                      <Clock className={`w-4 h-4 ${isSelected ? 'text-blue-600' : 'text-slate-400'}`} />
+                      <Clock className={`w-4 h-4 ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'}`} />
                       <span className="font-bold text-sm">{item.time}</span>
-                      <span className="text-[10px] text-slate-500">{item.label}</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">{item.label}</span>
                     </button>
                   );
                 })}
               </div>
-
-              {/* Intelligent Journey Estimation Card */}
-              {scheduleCalc ? (
-                <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl p-4 space-y-2.5">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
-                      <span className="text-xs font-bold uppercase tracking-wider text-blue-900">
-                        Rove Smart Scheduling Engine
-                      </span>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
-                      Pickup = Class Start Time − 1 Hour
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
-                    <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
-                      <div className="text-[10px] text-slate-500 font-semibold uppercase">Route Distance</div>
-                      <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.distanceKm} km</div>
-                      <div className="text-[10px] text-slate-400">Doorstep to Campus</div>
-                    </div>
-
-                    <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
-                      <div className="text-[10px] text-slate-500 font-semibold uppercase">Est. Transit Time</div>
-                      <div className="font-extrabold text-slate-900 text-sm mt-0.5">{scheduleCalc.travelMinutes} mins</div>
-                      <div className="text-[10px] text-slate-400">Estimated travel</div>
-                    </div>
-
-                    <div className="bg-white/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100">
-                      <div className="text-[10px] text-slate-500 font-semibold uppercase">Class Start Time</div>
-                      <div className="font-extrabold text-blue-700 text-sm mt-0.5">{selectedClassStartTime}</div>
-                      <div className="text-[10px] text-blue-600 font-medium">Selected shift</div>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 border-t border-blue-200/60 flex items-center justify-between text-xs font-semibold text-blue-900">
-                    <span>Scheduled Pickup Time (1 hr before class):</span>
-                    <span
-                      data-testid="calculated-pickup-time"
-                      className="text-base font-extrabold text-blue-700 bg-white px-3 py-1 rounded-lg border border-blue-200 shadow-2xs"
-                    >
-                      {scheduleCalc.suggestedPickupTime}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs text-slate-600">
-                  Select both your pickup location and drop-off destination above to calculate your estimated travel time and scheduled pickup time.
-                </div>
-              )}
             </div>
 
-            {/* AFTERNOON RETURN DROPOFF TIMING */}
-            <div className="mb-6">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+            {/* SECOND: AFTERNOON RETURN DROP-OFF TIMING */}
+            <div className="mb-6" data-testid="section-afternoon-dropoff-timing">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
                 Afternoon Return Drop-Off Timing
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -1163,51 +1145,121 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       key={time}
                       type="button"
                       onClick={() => setSelectedDropoffTiming(time)}
-                      className={`p-3 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 ${
+                      className={`p-3 rounded-xl border text-center transition flex flex-col items-center justify-center gap-1 cursor-pointer ${
                         isSelected
-                          ? 'border-indigo-600 bg-indigo-50/70 text-indigo-900 shadow-sm ring-2 ring-indigo-500/20'
-                          : 'border-slate-200 hover:border-slate-300 bg-white text-slate-700'
+                          ? 'border-indigo-600 dark:border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/60 text-indigo-900 dark:text-indigo-200 shadow-sm ring-2 ring-indigo-500/20'
+                          : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-200'
                       }`}
                     >
-                      <Clock className={`w-4 h-4 ${isSelected ? 'text-indigo-600' : 'text-slate-400'}`} />
+                      <Clock className={`w-4 h-4 ${isSelected ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400 dark:text-slate-500'}`} />
                       <span className="font-bold text-sm">{time}</span>
-                      <span className="text-[10px] text-slate-500">From Campus</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">From Campus</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
+            {/* THIRD: ROVE SMART SCHEDULING ENGINE */}
+            <div className="mb-6" data-testid="section-smart-scheduling-engine">
+              {scheduleCalc ? (
+                <div className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-slate-800/90 dark:to-indigo-950/60 border border-blue-200 dark:border-slate-700 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-blue-600 dark:bg-blue-400 animate-pulse" />
+                      <span className="text-xs font-bold uppercase tracking-wider text-blue-900 dark:text-blue-200">
+                        Rove Smart Scheduling Engine
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+                    <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase">Route Distance</div>
+                      <div className="font-extrabold text-slate-900 dark:text-white text-sm mt-0.5">{scheduleCalc.distanceKm} km</div>
+                      <div className="text-[10px] text-slate-400 dark:text-slate-500">Doorstep to Campus</div>
+                    </div>
+
+                    <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase">Est. Transit Time</div>
+                      <div className="font-extrabold text-slate-900 dark:text-white text-sm mt-0.5">{scheduleCalc.travelMinutes} mins</div>
+                      <div className="text-[10px] text-slate-400 dark:text-slate-500">Estimated travel</div>
+                    </div>
+
+                    <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase">Class Start Time</div>
+                      <div className="font-extrabold text-blue-700 dark:text-blue-400 text-sm mt-0.5">{selectedClassStartTime}</div>
+                      <div className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">Selected shift</div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                      Rove Smart Scheduling Engine
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Select both your pickup location and drop-off destination above to calculate your route distance and estimated travel time.
+                  </p>
+                </div>
+              )}
+            </div>
+
             {/* 1-CLICK "BOOK MY RIDE" ACTION BUTTON */}
             <div className="pt-2">
               {bookingError && (
-                <div className="mb-3 p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <div className="mb-3 p-3.5 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in">
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
                   <span>{bookingError}</span>
                 </div>
               )}
 
               <button
                 type="button"
+                data-testid="book-ride-btn"
                 onClick={handleSaveSchedule}
-                disabled={saving}
-                className="w-full py-4 px-4 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-extrabold rounded-2xl shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center gap-2.5 disabled:opacity-50 cursor-pointer"
+                disabled={saving || isRideAlreadyBookedForDate}
+                className={`w-full py-4 px-4 font-extrabold rounded-2xl transition-all flex items-center justify-center gap-2.5 ${
+                  isRideAlreadyBookedForDate
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700 cursor-not-allowed shadow-none'
+                    : 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white shadow-lg shadow-blue-500/25 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer'
+                }`}
               >
                 {saving ? (
                   <span className="inline-block animate-spin mr-2">⏳</span>
+                ) : isRideAlreadyBookedForDate ? (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                 ) : (
                   <Sparkles className="w-5 h-5 text-blue-200" />
                 )}
                 <span>
-                  {scheduleCalc
+                  {isRideAlreadyBookedForDate
+                    ? `Book My Ride — Already Booked (${
+                        activeBookingForSelectedDate?.pickupTiming ||
+                        scheduleCalc?.suggestedPickupTime ||
+                        calculatePickupTimeOneHourBefore(selectedClassStartTime)
+                      })`
+                    : scheduleCalc
                     ? `Book My Ride for ${selectedClassStartTime} Class (Pickup at ${scheduleCalc.suggestedPickupTime})`
                     : `Book My Ride for ${selectedClassStartTime} Class`}
                 </span>
               </button>
 
+              {isRideAlreadyBookedForDate && (
+                <p
+                  data-testid="already-booked-hint"
+                  className="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400 text-center"
+                >
+                  You already have an active ride booking for {selectedDate}. Delete or cancel it below if you want to book a different time.
+                </p>
+              )}
+
               {saveSuccess && (
-                <div className="mt-3 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div className="mt-3 p-3.5 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span>{saveSuccess}</span>
                 </div>
               )}
@@ -1215,10 +1267,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
 
           {/* Student's Scheduled Rides List */}
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between">
+          <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3 transition-colors duration-200">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center justify-between">
               <span>Your Booked Daily Rides</span>
-              <span className="text-blue-600 font-mono">{recentRides.length} Total</span>
+              <span className="text-blue-600 dark:text-blue-400 font-mono">{recentRides.length} Total</span>
             </h3>
 
             {deleteFeedback && (
@@ -1226,14 +1278,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 data-testid="booking-delete-feedback"
                 className={`p-3 rounded-xl border text-xs font-bold flex items-center gap-2 ${
                   deleteFeedback.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
                 }`}
               >
                 {deleteFeedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
                 )}
                 <span>{deleteFeedback.message}</span>
               </div>
@@ -1245,24 +1297,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   <div
                     key={ride.id}
                     data-testid={`booked-ride-item-${ride.id}`}
-                    className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs flex items-center justify-between gap-3 text-xs"
+                    className="p-3 bg-white dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                      <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
                         <span>{ride.scheduleDate}</span>
-                        <span className="bg-blue-50 text-blue-700 px-1.5 py-0.2 rounded text-[10px] font-bold">
+                        <span className="bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-800 px-1.5 py-0.2 rounded text-[10px] font-bold">
                           {ride.pickupTiming} / {ride.dropoffTiming}
                         </span>
                         {ride.isCompleted && (
                           <span
                             data-testid={`ride-completed-badge-${ride.id}`}
-                            className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                            className="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
                           >
                             Completed
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                         {ride.pickupAddress}{ride.destinationAddress ? ` → ${ride.destinationAddress}` : ''}
                       </div>
                     </div>
@@ -1275,8 +1327,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       aria-label="Delete Booking"
                       className={`p-2 rounded-lg transition shrink-0 ${
                         ride.isCompleted
-                          ? 'text-slate-300 cursor-not-allowed'
-                          : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50 cursor-pointer'
+                          ? 'text-slate-300 dark:text-slate-600 cursor-not-allowed'
+                          : 'text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer'
                       }`}
                       title={
                         ride.isCompleted
@@ -1290,7 +1342,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-400 italic">No previous rides scheduled yet.</p>
+              <p className="text-xs text-slate-400 dark:text-slate-500 italic">No previous rides scheduled yet.</p>
             )}
           </div>
         </div>
@@ -1298,10 +1350,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         {/* RIGHT COLUMN: Uber-like Live Tracking & Driver Details */}
         <div className="lg:col-span-6 space-y-6">
           {/* ASSIGNED DRIVER & VEHICLE CARD */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm transition-colors duration-200">
             <div className="flex items-center justify-between gap-2 flex-wrap mb-4">
-              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <Car className="w-5 h-5 text-emerald-600" />
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Car className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                 Assigned Driver & Live Status
               </h2>
 
@@ -1314,15 +1366,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     activeTrip.pickupStatusCode === 'picked_up' ||
                     activeTrip.pickupStatusCode === 'ride_in_progress' ||
                     activeTrip.pickupStatusCode === 'arrived_at_pickup'
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
                       : activeTrip.pickupStatusCode === 'approaching_pickup' ||
                         activeTrip.pickupStatusCode === 'driver_approaching'
-                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
                       : activeTrip.pickupStatusCode === 'picking_up_other'
-                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
                       : isDriverSharing
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                   }`}
                 >
                   {isDriverSharing &&
@@ -1333,7 +1385,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   <span>{activeTrip.pickupStatusLabel || pickupStatusLabel || 'Driver Assigned'}</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 text-slate-600 rounded-full text-xs font-medium">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-full text-xs font-medium">
                   {pickupStatusLabel || 'Awaiting Driver Assignment'}
                 </span>
               )}
@@ -1344,20 +1396,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 {/* Simplified Student-Facing Driver Info: Name and Number Plate ONLY + Call Driver */}
                 <div
                   data-testid="student-driver-info-card"
-                  className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3"
+                  className="p-4 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3"
                 >
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-12 h-12 bg-slate-900 text-white rounded-full flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
+                      <div className="w-12 h-12 bg-slate-900 dark:bg-slate-700 text-white rounded-full flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
                         {(formatDisplayName(activeTrip.driver.name) || 'D').charAt(0)}
                       </div>
                       <div className="min-w-0">
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-400">
                           Assigned Driver
                         </div>
                         <div
                           data-testid="student-driver-name"
-                          className="font-bold text-slate-900 text-base truncate"
+                          className="font-bold text-slate-900 dark:text-white text-base truncate"
                         >
                           {formatDisplayName(activeTrip.driver.name) || 'Not provided'}
                         </div>
@@ -1376,14 +1428,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     ) : null}
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200/80">
-                    <div className="p-2.5 bg-white border border-slate-200 rounded-xl">
-                      <span className="text-[10px] text-slate-400 block font-semibold uppercase tracking-wider">
+                  <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700">
+                    <div className="p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl">
+                      <span className="text-[10px] text-slate-400 dark:text-slate-400 block font-semibold uppercase tracking-wider">
                         Vehicle Number Plate
                       </span>
                       <strong
                         data-testid="student-driver-plate"
-                        className="text-xs text-slate-800 block font-mono truncate mt-0.5"
+                        className="text-xs text-slate-800 dark:text-slate-200 block font-mono truncate mt-0.5"
                       >
                         {activeTrip.vehicle?.regNumber?.trim() || 'Not provided'}
                       </strong>
@@ -1393,16 +1445,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                 {/* Real-Time Pickup & Drop-Off Progress Card */}
                 {isDriverSharing && activeTrip.liveTracking && activeTrip.pickupStatusCode !== 'dropped_off' ? (
-                  <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
+                  <div className="p-4 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/60 dark:to-teal-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow shrink-0">
                         <Navigation className="w-5 h-5 animate-pulse" />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-emerald-900">
+                        <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
                           {activeTrip.pickupStatusLabel || 'Driver Live On Road'}
                         </div>
-                        <div className="text-xs text-emerald-700">
+                        <div className="text-xs text-emerald-700 dark:text-emerald-300">
                           {activeTrip.liveTracking.gpsStatus === 'paused'
                             ? 'Driver GPS signal paused temporarily (waiting for reconnect)...'
                             : activeTrip.pickupStatusCode === 'picking_up_other' && activeTrip.stopsAheadCount && activeTrip.stopsAheadCount > 0
@@ -1424,7 +1476,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="text-xl font-black text-emerald-800">
+                      <div className="text-xl font-black text-emerald-800 dark:text-emerald-300">
                         {activeTrip.pickupStatusCode === 'arrived_at_pickup'
                           ? 'Arrived'
                           : activeTrip.liveTracking.etaMinutes != null
@@ -1432,22 +1484,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           : 'ETA unavailable'}
                       </div>
                       {activeTrip.liveTracking.distanceKm != null && (
-                        <div className="text-[11px] text-emerald-600 font-medium">
+                        <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                           {activeTrip.liveTracking.distanceKm} km by road
                         </div>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-start justify-between gap-3 text-xs text-slate-700">
+                  <div className="p-4 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl flex items-start justify-between gap-3 text-xs text-slate-700 dark:text-slate-300">
                     <div className="flex items-start gap-3">
                       {activeTrip.pickupStatusCode === 'dropped_off' || activeTrip.pickupStatusCode === 'completed' ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                       ) : (
-                        <AlertCircle className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
+                        <AlertCircle className="w-5 h-5 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
                       )}
                       <div>
-                        <strong className="font-bold block text-slate-900">
+                        <strong className="font-bold block text-slate-900 dark:text-white">
                           {activeTrip.pickupStatusCode === 'dropped_off'
                             ? 'Dropped Off'
                             : activeTrip.pickupStatusCode === 'completed'
@@ -1465,7 +1517,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             ? 'Driver is Approaching'
                             : 'Driver Assigned • Live GPS offline'}
                         </strong>
-                        <p className="mt-0.5 text-slate-600">
+                        <p className="mt-0.5 text-slate-600 dark:text-slate-400">
                           {activeTrip.pickupStatusCode === 'dropped_off'
                             ? activeTrip.droppedAt
                               ? `You were automatically marked dropped off at your verified destination (${new Date(
@@ -1492,17 +1544,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       activeTrip.pickupStatusCode !== 'dropped_off' && (
                         <div className="text-right shrink-0">
                           <div className="text-[10px] uppercase font-bold text-slate-400">Est. Pickup</div>
-                          <div className="text-sm font-extrabold text-slate-800">{activeTrip.scheduledPickupTime}</div>
+                          <div className="text-sm font-extrabold text-slate-800 dark:text-white">{activeTrip.scheduledPickupTime}</div>
                         </div>
                       )}
                   </div>
                 )}
               </div>
             ) : (
-              <div className="p-8 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                <Car className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                <p className="text-sm font-semibold text-slate-700">No driver assigned yet for {selectedDate}.</p>
-                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+              <div className="p-8 text-center bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
+                <Car className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">No driver assigned yet for {selectedDate}.</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
                   No live van location or ETA is available until a driver accepts your ride and starts sharing GPS.
                 </p>
               </div>
@@ -1510,13 +1562,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
 
           {/* INTERACTIVE LIVE TRACKING MAP */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm transition-colors duration-200">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Navigation className="w-4 h-4 text-blue-600" />
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Navigation className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 Live Transportation Route Map
               </h3>
-              <span className="text-xs text-slate-500">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
                 {isDriverSharing
                   ? 'Live Driver GPS'
                   : isLoadingRoute
@@ -1541,7 +1593,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 (hasValidPickup && hasValidDestination)
               )}
               emptyMessage={`No active ride scheduled for ${selectedDate}. Select your pickup location and university destination above to preview the road route and track your assigned driver once live.`}
-              className="h-96 w-full rounded-xl overflow-hidden border border-slate-200 relative"
+              className="h-96 w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 relative"
             />
           </div>
         </div>
@@ -1549,54 +1601,54 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* EDIT PROFILE MODAL */}
       {showProfileModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <UserIcon className="w-5 h-5 text-blue-600" />
+        <div className="fixed inset-0 z-50 bg-slate-950/60 dark:bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <UserIcon className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                 Edit Student Profile & Pickup Location
               </h3>
               <button
                 onClick={() => setShowProfileModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
             <form onSubmit={handleSaveProfile} className="space-y-4 pt-4">
-              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 flex items-center justify-between">
-                <span className="font-bold uppercase text-slate-500">Account Email</span>
-                <span className="font-mono text-slate-800 lowercase">{formatDisplayEmail(currentUser.email)}</span>
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between">
+                <span className="font-bold uppercase text-slate-500 dark:text-slate-400">Account Email</span>
+                <span className="font-mono text-slate-800 dark:text-slate-200 lowercase">{formatDisplayEmail(currentUser.email)}</span>
               </div>
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Full Name</label>
+                <label className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Full Name</label>
                 <input
                   type="text"
                   required
                   value={profileForm.fullName}
                   onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Student ID</label>
+                  <label className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Student ID</label>
                   <input
                     type="text"
                     required
                     value={profileForm.studentIdNumber}
                     onChange={(e) => setProfileForm({ ...profileForm, studentIdNumber: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Gender</label>
+                  <label className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Gender</label>
                   <select
                     value={profileForm.gender}
                     onChange={(e) => setProfileForm({ ...profileForm, gender: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   >
                     <option value="female">Female</option>
                     <option value="male">Male</option>
@@ -1606,26 +1658,26 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Phone Number</label>
+                <label className="block text-xs font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Phone Number</label>
                 <input
                   type="text"
                   value={profileForm.phone}
                   onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
                   placeholder="Phone number"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold uppercase text-slate-600">Home Pickup Address</label>
+                  <label className="text-xs font-bold uppercase text-slate-600 dark:text-slate-400">Home Pickup Address</label>
                   <button
                     type="button"
                     onClick={() => {
                       setShowProfileModal(false);
                       setIsMapPickerOpen(true);
                     }}
-                    className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer"
+                    className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 flex items-center gap-1 cursor-pointer"
                   >
                     <MapPin className="w-3 h-3 text-rose-500" />
                     <span>Pin on Google Maps</span>
@@ -1647,13 +1699,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowProfileModal(false)}
-                  className="px-4 py-2 border border-slate-300 text-slate-700 text-sm font-semibold rounded-lg hover:bg-slate-50"
+                  className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-sm font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-lg shadow-sm"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-lg shadow-sm cursor-pointer"
                 >
                   Save Profile
                 </button>
@@ -1697,15 +1749,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       {/* SMART DESTINATION SELECTION MODAL */}
       {isDestinationModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center">
-                  <Building className="w-5 h-5 text-indigo-600" />
+                <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                  <Building className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Select University / Drop-Off Destination</h3>
-                  <p className="text-xs text-slate-500">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">Select University / Drop-Off Destination</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     Search your university or drop a pin directly on your campus drop-off gate
                   </p>
                 </div>
@@ -1713,7 +1765,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setIsDestinationModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition"
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1722,7 +1774,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             {/* Saved Regular University Destination Quick Select */}
             {hasSavedRegularDest && (
               <div className="space-y-2">
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
                   Your Saved Regular University
                 </label>
                 <button
@@ -1735,29 +1787,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       saveAsDefault: false,
                     })
                   }
-                  className={`w-full p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
+                  className={`w-full p-3.5 rounded-xl border text-left transition flex items-start gap-3 cursor-pointer ${
                     isUsingRegularDest
-                      ? 'border-emerald-600 bg-emerald-50/70 text-emerald-950 ring-2 ring-emerald-500/20'
-                      : 'border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/30 text-slate-800'
+                      ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-200 ring-2 ring-emerald-500/20'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-emerald-400 dark:hover:border-emerald-600 hover:bg-emerald-50/30 dark:hover:bg-emerald-950/30 text-slate-800 dark:text-slate-200'
                   }`}
                 >
-                  <Building className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
+                  <Building className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <div className="flex-1 min-w-0">
                     <div className="font-bold text-xs sm:text-sm truncate">{savedRegDestAddress}</div>
-                    <div className="text-[11px] text-slate-500 font-mono">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
                       {savedRegDestLat.toFixed(5)}, {savedRegDestLng.toFixed(5)}
                     </div>
                   </div>
-                  {isUsingRegularDest && <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />}
+                  {isUsingRegularDest && <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />}
                 </button>
               </div>
             )}
 
             {/* Pin Directly on Map Button */}
-            <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-2xl flex items-center justify-between gap-3">
+            <div className="p-3.5 bg-indigo-50/70 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-2xl flex items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-bold text-indigo-950">Pin Exact University Gate on Map</div>
-                <div className="text-[11px] text-indigo-700">
+                <div className="text-xs font-bold text-indigo-950 dark:text-indigo-200">Pin Exact University Gate on Map</div>
+                <div className="text-[11px] text-indigo-700 dark:text-indigo-300">
                   Ideal if search suggestions don't show your exact entrance gate.
                 </div>
               </div>
@@ -1775,8 +1827,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
 
             {/* Custom Location Search */}
-            <div className="pt-2 border-t border-slate-100 space-y-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
                 Search University, Campus Gate, or Address (Pakistan)
               </label>
               <LocationSearchInput
@@ -1796,20 +1848,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
 
             {/* Save as regular toggle */}
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3 flex-wrap">
-              <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700">
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap">
+              <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-semibold text-slate-700 dark:text-slate-300">
                 <input
                   type="checkbox"
                   checked={destinationSaveAsDefault}
                   onChange={(e) => setDestinationSaveAsDefault(e.target.checked)}
-                  className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 border-slate-300"
+                  className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 border-slate-300 dark:border-slate-600 dark:bg-slate-800"
                 />
                 <span>Save as my regular university destination</span>
               </label>
               <button
                 type="button"
                 onClick={() => setIsDestinationModalOpen(false)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl transition cursor-pointer"
               >
                 Close
               </button>
@@ -1835,27 +1887,27 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4"
+              className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4"
             >
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                   <Trash2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Delete Ride Booking?</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">Delete Ride Booking?</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     This will permanently remove your booking for{' '}
-                    <strong className="text-slate-800">{deleteConfirmRide.scheduleDate}</strong> ({deleteConfirmRide.pickupTiming} / {deleteConfirmRide.dropoffTiming}).
+                    <strong className="text-slate-800 dark:text-slate-200">{deleteConfirmRide.scheduleDate}</strong> ({deleteConfirmRide.pickupTiming} / {deleteConfirmRide.dropoffTiming}).
                   </p>
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
-                <div className="font-semibold text-slate-900 truncate">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 space-y-1">
+                <div className="font-semibold text-slate-900 dark:text-white truncate">
                   Pickup: {deleteConfirmRide.pickupAddress}
                 </div>
                 {deleteConfirmRide.destinationAddress && (
-                  <div className="text-slate-500 truncate">
+                  <div className="text-slate-500 dark:text-slate-400 truncate">
                     Destination: {deleteConfirmRide.destinationAddress}
                   </div>
                 )}
@@ -1864,14 +1916,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               {deleteModalError && (
                 <div
                   data-testid="delete-modal-error"
-                  className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold flex items-center gap-2"
+                  className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 rounded-xl text-xs font-semibold flex items-center gap-2"
                 >
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
                   <span>{deleteModalError}</span>
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   disabled={deletingRideId !== null}
@@ -1880,7 +1932,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     setDeleteModalError(null);
                   }}
                   data-testid="cancel-delete-booking-btn"
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
                 >
                   Keep Booking
                 </button>

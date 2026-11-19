@@ -324,18 +324,18 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
   const hasCampusMarker = markers.some((m) => m.type === 'campus');
 
   return (
-    <div className={`${className} relative isolate z-0`}>
+    <div className={`${className} relative isolate z-0 rove-map-dark-tiles bg-slate-100 dark:bg-slate-900`}>
       {/* Interactive Map DOM Container (Mounted Unconditionally for Leaflet) */}
       <div ref={mapContainerRef} className="w-full h-full min-h-[340px]" />
 
       {/* Standby Empty State Overlay when no active ride */}
       {!isActiveRide && (
-        <div className="absolute inset-0 z-[450] bg-slate-50 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-150">
-          <div className="w-16 h-16 rounded-3xl bg-blue-50 border border-blue-200 text-blue-600 flex items-center justify-center mb-4 shadow-sm">
-            <Navigation className="w-8 h-8 text-blue-600" />
+        <div className="absolute inset-0 z-[450] bg-slate-50 dark:bg-slate-900 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-150">
+          <div className="w-16 h-16 rounded-3xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-4 shadow-sm">
+            <Navigation className="w-8 h-8 text-blue-600 dark:text-blue-400" />
           </div>
-          <h4 className="text-base font-bold text-slate-900 mb-1">Live Transportation Map Standby</h4>
-          <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">{emptyMessage}</p>
+          <h4 className="text-base font-bold text-slate-900 dark:text-slate-100 mb-1">Live Transportation Map Standby</h4>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">{emptyMessage}</p>
         </div>
       )}
 
@@ -378,7 +378,7 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
             type="button"
             onClick={handleZoomIn}
             title="Zoom In"
-            className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-white dark:hover:bg-slate-800 shadow-md flex items-center justify-center transition cursor-pointer"
           >
             <ZoomIn className="w-4 h-4" />
           </button>
@@ -386,7 +386,7 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
             type="button"
             onClick={handleZoomOut}
             title="Zoom Out"
-            className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-white dark:hover:bg-slate-800 shadow-md flex items-center justify-center transition cursor-pointer"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
@@ -394,9 +394,9 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
             type="button"
             onClick={handleFitRoute}
             title="Center on Route & Waypoints"
-            className="w-8 h-8 rounded-xl bg-white/95 backdrop-blur-sm border border-slate-200 text-slate-700 hover:text-blue-600 hover:bg-white shadow-md flex items-center justify-center transition cursor-pointer"
+            className="w-8 h-8 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-white dark:hover:bg-slate-800 shadow-md flex items-center justify-center transition cursor-pointer"
           >
-            <Compass className="w-4 h-4 text-blue-600" />
+            <Compass className="w-4 h-4 text-blue-600 dark:text-blue-400" />
           </button>
           {driverMarker && (
             <button
@@ -413,28 +413,28 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
 
       {/* Bottom Floating Legend Bar */}
       {isActiveRide && (hasPickupMarker || hasCampusMarker || driverMarker || routePoints.length >= 2) && (
-        <div className="absolute bottom-2 left-2 right-2 sm:left-auto sm:right-2 z-[400] bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-slate-200 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700">
+        <div className="absolute bottom-2 left-2 right-2 sm:left-auto sm:right-2 z-[400] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
           {hasPickupMarker && (
             <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block ring-2 ring-rose-200" />
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block ring-2 ring-rose-200 dark:ring-rose-900" />
               <span>{pickupLegendLabel}</span>
             </span>
           )}
           {routePoints.length >= 2 && (
             <span className="flex items-center gap-1.5">
-              <span className="w-3.5 h-1.5 rounded-full bg-blue-600 inline-block" />
+              <span className="w-3.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 inline-block" />
               <span>Road Route</span>
             </span>
           )}
           {hasCampusMarker && (
             <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block ring-2 ring-indigo-200" />
+              <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block ring-2 ring-indigo-200 dark:ring-indigo-900" />
               <span>{dropoffLegendLabel}</span>
             </span>
           )}
           {driverMarker && (
-            <span className="flex items-center gap-1.5 text-emerald-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block ring-2 ring-emerald-200 animate-pulse" />
+            <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block ring-2 ring-emerald-200 dark:ring-emerald-900 animate-pulse" />
               <span>Driver Van (Live GPS)</span>
             </span>
           )}

@@ -956,6 +956,8 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
   }
 });
 
+const inFlightStudentBookings = new Set<string>();
+
 // Student Request / Schedule Ride with real pickup and destination
 app.post('/api/student/request-ride', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
   try {
@@ -1057,69 +1059,89 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
     const dLng = rawDestLng;
     const isConfirmed = isLocationConfirmed !== undefined ? Boolean(isLocationConfirmed) : Boolean(student.isLocationConfirmed);
 
-    // Authoritative backend pickup calculation: Pickup Time = Class Start Time - 1 Hour
-    const existing = await db
-      .select()
-      .from(dailySchedules)
-      .where(
-        and(
-          eq(dailySchedules.studentId, student.id),
-          eq(dailySchedules.scheduleDate, targetDate)
-        )
-      );
-
-    const effectiveClassStartTime =
-      (typeof classStartTime === 'string' && classStartTime.trim()) ||
-      existing[0]?.classStartTime ||
-      '8:00 AM';
-    const calculatedPickupTiming = calculatePickupTimeOneHourBefore(effectiveClassStartTime);
+    const bookingLockKey = `${student.id}:${targetDate}`;
+    if (inFlightStudentBookings.has(bookingLockKey)) {
+      return res.status(409).json({
+        error: 'Your ride booking is already being processed. Please wait a moment.',
+      });
+    }
+    inFlightStudentBookings.add(bookingLockKey);
 
     let savedSchedule;
+    try {
+      // Authoritative backend pickup calculation: Pickup Time = Class Start Time - 1 Hour
+      const existing = await db
+        .select()
+        .from(dailySchedules)
+        .where(
+          and(
+            eq(dailySchedules.studentId, student.id),
+            eq(dailySchedules.scheduleDate, targetDate)
+          )
+        );
 
-    if (existing.length > 0) {
-      const [updated] = await db
-        .update(dailySchedules)
-        .set({
-          pickupTiming: calculatedPickupTiming,
-          dropoffTiming: dropoffTiming || existing[0].dropoffTiming,
-          classStartTime: effectiveClassStartTime,
-          pickupAddress: pickupAddress || existing[0].pickupAddress,
-          pickupArea: pickupArea || existing[0].pickupArea,
-          pickupLat: pLat,
-          pickupLng: pLng,
-          destinationAddress: dAddress,
-          destinationLat: dLat,
-          destinationLng: dLng,
-          isLocationConfirmed: isConfirmed,
-          isScheduled: true,
-          status: 'scheduled',
-          updatedAt: new Date(),
-        })
-        .where(eq(dailySchedules.id, existing[0].id))
-        .returning();
-      savedSchedule = updated;
-    } else {
-      const [inserted] = await db
-        .insert(dailySchedules)
-        .values({
-          studentId: student.id,
-          scheduleDate: targetDate,
-          pickupTiming: calculatedPickupTiming,
-          dropoffTiming: dropoffTiming || '3:00 PM',
-          classStartTime: effectiveClassStartTime,
-          pickupAddress: pickupAddress || student.homeAddress,
-          pickupArea: pickupArea || student.pickupArea,
-          pickupLat: pLat,
-          pickupLng: pLng,
-          destinationAddress: dAddress,
-          destinationLat: dLat,
-          destinationLng: dLng,
-          isLocationConfirmed: isConfirmed,
-          isScheduled: true,
-          status: 'scheduled',
-        })
-        .returning();
-      savedSchedule = inserted;
+      const activeExisting = existing.find((s) => s.status !== 'cancelled');
+      if (activeExisting) {
+        return res.status(409).json({
+          error:
+            'You already have an active ride booking for this date. Delete your existing booking first before booking another ride.',
+          existingSchedule: activeExisting,
+        });
+      }
+
+      const effectiveClassStartTime =
+        (typeof classStartTime === 'string' && classStartTime.trim()) ||
+        existing[0]?.classStartTime ||
+        '8:00 AM';
+      const calculatedPickupTiming = calculatePickupTimeOneHourBefore(effectiveClassStartTime);
+
+      if (existing.length > 0) {
+        const [updated] = await db
+          .update(dailySchedules)
+          .set({
+            pickupTiming: calculatedPickupTiming,
+            dropoffTiming: dropoffTiming || existing[0].dropoffTiming,
+            classStartTime: effectiveClassStartTime,
+            pickupAddress: pickupAddress || existing[0].pickupAddress,
+            pickupArea: pickupArea || existing[0].pickupArea,
+            pickupLat: pLat,
+            pickupLng: pLng,
+            destinationAddress: dAddress,
+            destinationLat: dLat,
+            destinationLng: dLng,
+            isLocationConfirmed: isConfirmed,
+            isScheduled: true,
+            status: 'scheduled',
+            updatedAt: new Date(),
+          })
+          .where(eq(dailySchedules.id, existing[0].id))
+          .returning();
+        savedSchedule = updated;
+      } else {
+        const [inserted] = await db
+          .insert(dailySchedules)
+          .values({
+            studentId: student.id,
+            scheduleDate: targetDate,
+            pickupTiming: calculatedPickupTiming,
+            dropoffTiming: dropoffTiming || '3:00 PM',
+            classStartTime: effectiveClassStartTime,
+            pickupAddress: pickupAddress || student.homeAddress,
+            pickupArea: pickupArea || student.pickupArea,
+            pickupLat: pLat,
+            pickupLng: pLng,
+            destinationAddress: dAddress,
+            destinationLat: dLat,
+            destinationLng: dLng,
+            isLocationConfirmed: isConfirmed,
+            isScheduled: true,
+            status: 'scheduled',
+          })
+          .returning();
+        savedSchedule = inserted;
+      }
+    } finally {
+      inFlightStudentBookings.delete(bookingLockKey);
     }
 
     // Update student's profile defaults if requested or if confirmed
@@ -1148,7 +1170,7 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
     broadcastAllDriversIncomingSync('ride:requested').catch(() => {});
 
     res.json({
-      message: `Ride booked successfully for your ${effectiveClassStartTime} class (Pickup at ${calculatedPickupTiming}).`,
+      message: `Ride booked successfully for your ${savedSchedule.classStartTime} class (Pickup at ${savedSchedule.pickupTiming}).`,
       schedule: savedSchedule,
     });
   } catch (err: any) {

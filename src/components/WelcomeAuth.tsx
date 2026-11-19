@@ -21,6 +21,7 @@ import {
   validatePakistaniPhone,
   formatPakistaniPhoneInput,
 } from '../utils/phoneValidation.ts';
+import { ThemeToggle } from '../utils/theme.tsx';
 
 interface WelcomeAuthProps {
   onAuthSuccess: (token: string, user: User) => void;
@@ -220,7 +221,12 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-950 to-indigo-950 text-slate-100 flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8">
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 via-blue-50/50 to-indigo-100 dark:from-slate-900 dark:via-slate-950 dark:to-indigo-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8 relative transition-colors duration-200">
+      {/* TOP-RIGHT THEME TOGGLE */}
+      <div className="fixed top-4 right-4 z-30">
+        <ThemeToggle />
+      </div>
+
       {/* BRAND HEADER */}
       <div className="text-center max-w-xl mx-auto mb-6 sm:mb-8 flex flex-col items-center">
         <img
@@ -228,7 +234,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
           alt="Rove"
           className="h-20 sm:h-24 w-auto object-contain rounded-2xl shadow-lg"
         />
-        <p className="text-slate-400 text-sm sm:text-base font-medium mt-2.5 tracking-wide">
+        <p className="text-slate-600 dark:text-slate-400 text-sm sm:text-base font-medium mt-2.5 tracking-wide">
           Your campus. Your ride
         </p>
       </div>
@@ -244,24 +250,24 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               setAuthMode('login');
               setErrorMsg(null);
             }}
-            className="group relative bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 flex flex-col justify-between"
+            className="group relative bg-white hover:bg-blue-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-blue-500/60 dark:border-slate-800 dark:hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 flex flex-col justify-between cursor-pointer"
           >
             <div>
-              <div className="w-14 h-14 rounded-2xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
+              <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-600/20 dark:text-blue-400 dark:border-blue-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
                 <GraduationCap className="w-7 h-7" />
               </div>
-              <div className="text-xs font-bold uppercase tracking-wider text-blue-400 mb-1">
+              <div className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 mb-1">
                 Student Portal
               </div>
-              <h2 className="text-2xl font-black text-white group-hover:text-blue-400 transition">
+              <h2 className="text-2xl font-black text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition">
                 Continue as Student
               </h2>
-              <p className="text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
+              <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
                 Schedule your daily morning pickups and afternoon drop-offs, select pickup locations with real-time address search, and track your assigned driver on the live map.
               </p>
             </div>
 
-            <div className="mt-8 pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs font-bold text-blue-400">
+            <div className="mt-8 pt-4 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs font-bold text-blue-600 dark:text-blue-400">
               <span>Sign In or Register</span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition" />
             </div>
@@ -275,24 +281,24 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               setAuthMode('login');
               setErrorMsg(null);
             }}
-            className="group relative bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 flex flex-col justify-between"
+            className="group relative bg-white hover:bg-emerald-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-emerald-500/60 dark:border-slate-800 dark:hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 flex flex-col justify-between cursor-pointer"
           >
             <div>
-              <div className="w-14 h-14 rounded-2xl bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-600/20 dark:text-emerald-400 dark:border-emerald-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
                 <Car className="w-7 h-7" />
               </div>
-              <div className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-1">
                 Driver Terminal
               </div>
-              <h2 className="text-2xl font-black text-white group-hover:text-emerald-400 transition">
+              <h2 className="text-2xl font-black text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
                 Continue as Driver
               </h2>
-              <p className="text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
+              <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
                 Manage your daily van routes, view assigned student pickup stops in sequence, toggle your availability, and share your live GPS location with students.
               </p>
             </div>
 
-            <div className="mt-8 pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs font-bold text-emerald-400">
+            <div className="mt-8 pt-4 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs font-bold text-emerald-600 dark:text-emerald-400">
               <span>Sign In or Register</span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition" />
             </div>
@@ -302,16 +308,16 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
       {/* STAGE 2: AUTHENTICATION FORM (STUDENT OR DRIVER) */}
       {selectedRole && (
-        <div className="w-full max-w-lg bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-200">
+        <div className="w-full max-w-lg bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-200">
           {/* Back button & Role indicator */}
-          <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-6">
+          <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800 mb-6">
             <button
               type="button"
               onClick={() => {
                 setSelectedRole(null);
                 setErrorMsg(null);
               }}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white transition"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               Back to Role Selection
@@ -320,8 +326,8 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
             <span
               className={`text-xs font-black uppercase px-2.5 py-1 rounded-full border ${
                 selectedRole === 'student'
-                  ? 'bg-blue-500/10 text-blue-400 border-blue-500/30'
-                  : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                  ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/30'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/30'
               }`}
             >
               {selectedRole.toUpperCase()} PORTAL
@@ -329,7 +335,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
           </div>
 
           {/* Switcher Tab: Sign In vs Sign Up */}
-          <div className="grid grid-cols-2 p-1 bg-slate-950/80 rounded-2xl border border-slate-800 mb-6">
+          <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-950/80 rounded-2xl border border-slate-200 dark:border-slate-800 mb-6">
             <button
               type="button"
               onClick={() => {
@@ -337,10 +343,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 setErrorMsg(null);
                 setSuccessMsg(null);
               }}
-              className={`py-2 text-xs font-bold rounded-xl transition ${
+              className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
                 authMode === 'login'
-                  ? 'bg-white text-slate-950 shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >
               Sign In
@@ -352,10 +358,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 setErrorMsg(null);
                 setSuccessMsg(null);
               }}
-              className={`py-2 text-xs font-bold rounded-xl transition ${
+              className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
                 authMode === 'register'
-                  ? 'bg-white text-slate-950 shadow-sm'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >
               Sign Up
@@ -363,15 +369,15 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
           </div>
 
           {successMsg && (
-            <div className="mb-4 p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs rounded-xl flex items-center gap-2 animate-in fade-in">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <div className="mb-4 p-3 bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs rounded-xl flex items-center gap-2 animate-in fade-in">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>{successMsg}</span>
             </div>
           )}
 
           {errorMsg && (
-            <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs rounded-xl flex items-center gap-2 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs rounded-xl flex items-center gap-2 animate-in fade-in">
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
               <span>{errorMsg}</span>
             </div>
           )}
@@ -382,7 +388,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               {authMode === 'register' && (
                 <>
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1">Full Name</label>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Full Name</label>
                     <div className="relative">
                       <UserIcon className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                       <input
@@ -391,14 +397,14 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         value={studentForm.fullName}
                         onChange={(e) => setStudentForm({ ...studentForm, fullName: e.target.value })}
                         placeholder="Enter full name"
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-bold text-slate-300 mb-1">Student ID</label>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Student ID</label>
                       <input
                         type="text"
                         required
@@ -407,15 +413,15 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                           setStudentForm({ ...studentForm, studentIdNumber: e.target.value })
                         }
                         placeholder="Enter student ID number"
-                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-slate-300 mb-1">Gender</label>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Gender</label>
                       <select
                         value={studentForm.gender}
                         onChange={(e) => setStudentForm({ ...studentForm, gender: e.target.value })}
-                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                       >
                         <option value="female">Female</option>
                         <option value="male">Male</option>
@@ -426,7 +432,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-bold text-slate-300">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                         Phone Number (Pakistani Mobile)
                       </label>
                       <span className="text-[10px] text-slate-400 font-mono">+92 3XX XXXXXXX</span>
@@ -442,7 +448,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                           setStudentForm({ ...studentForm, phone: formatted });
                         }}
                         placeholder="+92 3XX XXXXXXX"
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
                       />
                     </div>
                     {studentForm.phone && studentForm.phone.trim() !== '+92' && studentForm.phone.trim() !== '' && (
@@ -487,7 +493,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">University Email</label>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">University Email</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                   <input
@@ -496,13 +502,13 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     value={studentForm.email}
                     onChange={(e) => setStudentForm({ ...studentForm, email: e.target.value })}
                     placeholder="Enter university email address"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">Password</label>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Password</label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                   <input
@@ -511,7 +517,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     value={studentForm.password}
                     onChange={(e) => setStudentForm({ ...studentForm, password: e.target.value })}
                     placeholder="Enter password"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -537,7 +543,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               {authMode === 'register' && (
                 <>
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1">Driver Full Name</label>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Driver Full Name</label>
                     <div className="relative">
                       <UserIcon className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                       <input
@@ -546,14 +552,14 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                         value={driverForm.fullName}
                         onChange={(e) => setDriverForm({ ...driverForm, fullName: e.target.value })}
                         placeholder="Enter driver full name"
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
                     </div>
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-bold text-slate-300">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                         Phone Number (Pakistani Mobile)
                       </label>
                       <span className="text-[10px] text-slate-400 font-mono">+92 3XX XXXXXXX</span>
@@ -569,7 +575,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                           setDriverForm({ ...driverForm, phone: formatted });
                         }}
                         placeholder="+92 3XX XXXXXXX"
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
                       />
                     </div>
                     {driverForm.phone && driverForm.phone.trim() !== '+92' && driverForm.phone.trim() !== '' && (
@@ -594,7 +600,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                   </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-slate-300 mb-1">License Number</label>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">License Number</label>
                       <input
                         type="text"
                         required
@@ -603,14 +609,14 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                           setDriverForm({ ...driverForm, licenseNumber: e.target.value })
                         }
                         placeholder="Enter license number"
-                        className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                       />
                     </div>
                   </>
                 )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">Driver Email</label>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Driver Email</label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                   <input
@@ -619,13 +625,13 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     value={driverForm.email}
                     onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })}
                     placeholder="Enter driver email address"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">Password</label>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Password</label>
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                   <input
@@ -634,7 +640,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     value={driverForm.password}
                     onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })}
                     placeholder="Enter password"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                   />
                 </div>
               </div>

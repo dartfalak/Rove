@@ -371,39 +371,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-16">
       {/* Top Banner: Dispatch Office & Key Metrics */}
-      <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white rounded-2xl p-6 sm:p-8 shadow-xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="bg-gradient-to-r from-indigo-50 via-white to-slate-50 dark:from-slate-950 dark:via-slate-900 dark:to-indigo-950 text-slate-900 dark:text-white rounded-2xl p-6 sm:p-8 shadow-sm dark:shadow-xl border border-indigo-200/80 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-6 transition-colors duration-200">
         <div>
           <div className="flex items-center gap-3 flex-wrap mb-3">
             <img
               src="/rove-logo.webp"
               alt="Rove"
-              className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0"
+              className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0 ring-1 ring-slate-900/10 dark:ring-white/10"
             />
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-indigo-500/30">
-              <Shield className="w-4 h-4 text-indigo-400" />
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-indigo-200 dark:border-indigo-500/30">
+              <Shield className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               Central Transportation Operations Control
             </div>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
             Rove Administration & Fleet Control
           </h1>
-          <p className="text-slate-300 text-sm mt-1">
+          <p className="text-slate-600 dark:text-slate-300 text-sm mt-1">
             Automating university pick & drop scheduling, intelligent route clustering, and live fleet monitoring.
           </p>
         </div>
 
         {/* Date Selector & Refresh */}
-        <div className="flex items-center gap-3 bg-slate-900/80 p-2.5 rounded-xl border border-slate-700/80">
-          <Calendar className="w-4 h-4 text-indigo-400 shrink-0" />
+        <div className="flex items-center gap-3 bg-white dark:bg-slate-900/80 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700/80 shadow-xs">
+          <Calendar className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
           <input
             type="date"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
-            className="bg-transparent text-white text-xs font-bold focus:outline-none"
+            className="bg-transparent text-slate-900 dark:text-white text-xs font-bold focus:outline-none"
           />
           <button
             onClick={() => loadAllData(selectedDate)}
-            className="p-1.5 hover:bg-slate-800 text-slate-300 rounded-lg transition"
+            className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg transition cursor-pointer"
             title="Refresh Data"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -413,71 +413,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
       {/* KPI STAT CARDS */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider">Registered Students</span>
-            <Users className="w-4 h-4 text-blue-600" />
+            <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
           </div>
-          <div className="text-2xl font-black text-slate-900">{stats?.totalStudents || 0}</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">~90% Female Students</div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white">{stats?.totalStudents || 0}</div>
+          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">~90% Female Students</div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider">Active Drivers</span>
-            <Car className="w-4 h-4 text-emerald-600" />
+            <Car className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <div className="text-2xl font-black text-slate-900">{stats?.totalDrivers || 0}</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Individual Van Owners</div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white">{stats?.totalDrivers || 0}</div>
+          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Individual Van Owners</div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider">Fleet Capacity</span>
-            <Layers className="w-4 h-4 text-indigo-600" />
+            <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           </div>
-          <div className="text-2xl font-black text-slate-900">{stats?.totalFleetCapacity || 54}</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Seats across 4 vans</div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white">{stats?.totalFleetCapacity || 54}</div>
+          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Seats across 4 vans</div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider">Daily Schedules</span>
-            <Clock className="w-4 h-4 text-amber-600" />
+            <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
           </div>
-          <div className="text-2xl font-black text-slate-900">{stats?.activeDailySchedules || 0}</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Selected for {selectedDate}</div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white">{stats?.activeDailySchedules || 0}</div>
+          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Selected for {selectedDate}</div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider">Scheduled Trips</span>
-            <TrendingUp className="w-4 h-4 text-purple-600" />
+            <TrendingUp className="w-4 h-4 text-purple-600 dark:text-purple-400" />
           </div>
-          <div className="text-2xl font-black text-slate-900">{trips.length}</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Pickup & Dropoff trips</div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white">{trips.length}</div>
+          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Pickup & Dropoff trips</div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span className="text-[11px] font-bold uppercase tracking-wider">Live Vans on Road</span>
-            <Compass className="w-4 h-4 text-emerald-500" />
+            <Compass className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />
           </div>
-          <div className="text-2xl font-black text-emerald-600">
+          <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
             {stats?.activeSharingDrivers || 0}
           </div>
-          <div className="text-[10px] text-slate-500 mt-0.5">Broadcasting live GPS</div>
+          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">Broadcasting live GPS</div>
         </div>
       </div>
 
       {/* NAVIGATION TABS */}
-      <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 overflow-x-auto pb-1">
         <button
           onClick={() => setActiveTab('operations')}
-          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 ${
+          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 cursor-pointer ${
             activeTab === 'operations'
               ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Sparkles className="w-4 h-4" />
@@ -486,10 +486,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
         <button
           onClick={() => setActiveTab('live_fleet')}
-          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 ${
+          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 cursor-pointer ${
             activeTab === 'live_fleet'
               ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Compass className="w-4 h-4" />
@@ -498,10 +498,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
         <button
           onClick={() => setActiveTab('students')}
-          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 ${
+          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 cursor-pointer ${
             activeTab === 'students'
               ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Users className="w-4 h-4" />
@@ -510,10 +510,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
         <button
           onClick={() => setActiveTab('drivers')}
-          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 ${
+          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 cursor-pointer ${
             activeTab === 'drivers'
               ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Car className="w-4 h-4" />
@@ -522,10 +522,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
         <button
           onClick={() => setActiveTab('driver_approvals')}
-          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 ${
+          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 cursor-pointer ${
             activeTab === 'driver_approvals'
               ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <Shield className="w-4 h-4" />
@@ -534,10 +534,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
         <button
           onClick={() => setActiveTab('analytics')}
-          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 ${
+          className={`px-4 py-2.5 text-xs font-bold rounded-lg transition shrink-0 flex items-center gap-2 cursor-pointer ${
             activeTab === 'analytics'
               ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
         >
           <BarChart3 className="w-4 h-4" />
@@ -564,7 +564,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
             <button
               onClick={handleRunAssignment}
               disabled={assigning}
-              className="px-5 py-3 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition flex items-center justify-center gap-2 shrink-0 disabled:opacity-50"
+              className="px-5 py-3 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition flex items-center justify-center gap-2 shrink-0 disabled:opacity-50 cursor-pointer"
             >
               {assigning ? (
                 <span className="inline-block animate-spin">⏳</span>
@@ -576,8 +576,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           </div>
 
           {assignMessage && (
-            <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold rounded-xl flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div className="p-4 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs font-bold rounded-xl flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               {assignMessage}
             </div>
           )}
@@ -585,11 +585,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           {/* Scheduled Trips for Date */}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <Clock className="w-4 h-4 text-blue-600" />
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                 Scheduled Daily Trips ({trips.length} Trips)
               </h3>
-              <span className="text-xs text-slate-500">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
                 Sorted by timing & direction for {selectedDate}
               </span>
             </div>
@@ -599,46 +599,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                 {trips.map((t) => (
                   <div
                     key={t.id}
-                    className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between gap-4 hover:border-slate-300 transition"
+                    className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs flex flex-col justify-between gap-4 hover:border-slate-300 dark:hover:border-slate-700 transition"
                   >
                     <div>
                       {/* Trip Header */}
-                      <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                      <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                         <span
                           className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md ${
                             t.tripType === 'pickup'
-                              ? 'bg-blue-100 text-blue-800'
-                              : 'bg-indigo-100 text-indigo-800'
+                              ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300'
+                              : 'bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300'
                           }`}
                         >
                           {t.tripType.toUpperCase()} TRIP
                         </span>
-                        <span className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
                           <Clock className="w-3.5 h-3.5 text-slate-400" />
                           {t.timing}
                         </span>
                       </div>
 
                       {/* Driver & Van Info */}
-                      <div className="mt-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
+                      <div className="mt-3 p-3 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-100 dark:border-slate-700">
                         <div className="flex items-center justify-between">
-                          <div className="font-bold text-sm text-slate-900">{formatDisplayName(t.driver.name)}</div>
+                          <div className="font-bold text-sm text-slate-900 dark:text-white">{formatDisplayName(t.driver.name)}</div>
                           <button
                             onClick={() => {
                               setReassignModalTrip(t);
                               setSelectedNewDriverId(t.driver.id);
                             }}
-                            className="text-[11px] text-blue-600 hover:text-blue-800 font-bold"
+                            className="text-[11px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-bold cursor-pointer"
                           >
                             Reassign
                           </button>
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                           {t.vehicle?.model?.trim()
                             ? `${t.vehicle.model}${t.vehicle.registrationNumber ? ` (${t.vehicle.registrationNumber})` : ''}`
                             : 'Vehicle details not provided'}
                         </div>
-                        <div className="text-[11px] text-emerald-700 font-semibold mt-1 flex items-center gap-1">
+                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-1 flex items-center gap-1">
                           <Users className="w-3 h-3" />
                           {t.stops?.length || 0} Students Assigned{t.vehicle?.capacity ? ` / ${t.vehicle.capacity} Max Seats` : ''}
                         </div>
@@ -652,10 +652,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                         {t.stops && t.stops.slice(0, 4).map((stop: any) => (
                           <div
                             key={stop.assignmentId}
-                            className="text-xs text-slate-700 flex items-center justify-between py-1 border-b border-slate-50"
+                            className="text-xs text-slate-700 dark:text-slate-300 flex items-center justify-between py-1 border-b border-slate-50 dark:border-slate-800"
                           >
                             <span className="flex items-center gap-1.5 truncate">
-                              <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-800 font-bold text-[9px] flex items-center justify-center shrink-0">
+                              <span className="w-4 h-4 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-[9px] flex items-center justify-center shrink-0">
                                 {stop.stopOrder}
                               </span>
                               <span className="truncate">{formatDisplayName(stop.student.name)}</span>
@@ -673,18 +673,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                      <span>Status: <strong className="text-slate-800 capitalize">{t.status.replace('_', ' ')}</strong></span>
-                      <span className="text-blue-600 font-bold">Optimized Route</span>
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>Status: <strong className="text-slate-800 dark:text-slate-200 capitalize">{t.status.replace('_', ' ')}</strong></span>
+                      <span className="text-blue-600 dark:text-blue-400 font-bold">Optimized Route</span>
                     </div>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
-                <Sparkles className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                <h4 className="font-bold text-slate-800">No trips generated for {selectedDate} yet</h4>
-                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 text-center text-slate-500 dark:text-slate-400">
+                <Sparkles className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
+                <h4 className="font-bold text-slate-800 dark:text-slate-200">No trips generated for {selectedDate} yet</h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
                   Click the "Run Intelligent Driver Assignment" button above to distribute students among available vans.
                 </p>
               </div>
@@ -696,28 +696,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
       {/* TAB 2: LIVE FLEET MAP */}
       {activeTab === 'live_fleet' && (
         <div className="space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <Compass className="w-5 h-5 text-emerald-600" />
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Compass className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                   Live University Fleet Tracking Radar
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Monitors active vans across Islamabad & Rawalpindi in real-time as drivers broadcast GPS coordinates.
                 </p>
               </div>
 
               <div className="flex items-center gap-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-                <span className="text-xs font-bold text-emerald-700">Live GPS Stream Active</span>
+                <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">Live GPS Stream Active</span>
               </div>
             </div>
 
             <TransportationMap
               markers={fleetMarkers}
               showRouteLine={false}
-              className="h-[520px] w-full rounded-xl overflow-hidden border border-slate-200"
+              className="h-[520px] w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700"
             />
           </div>
 
@@ -726,35 +726,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
             {fleetLive.drivers?.map((d: any) => (
               <div
                 key={d.id}
-                className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs flex flex-col justify-between gap-3"
+                className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-2xs flex flex-col justify-between gap-3"
               >
                 <div>
                   <div className="flex items-center justify-between">
-                    <h4 className="font-bold text-sm text-slate-900">{formatDisplayName(d.name)}</h4>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white">{formatDisplayName(d.name)}</h4>
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         d.location?.isSharing
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-100 text-slate-600'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       {d.location?.isSharing ? 'Live on Road' : 'Standby'}
                     </span>
                   </div>
 
-                  <p className="text-xs text-slate-500 mt-1">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                     {d.vehicle?.model?.trim() || 'Vehicle details not provided'}
                   </p>
 
-                  <p className="text-xs text-slate-600 mt-2 flex items-center gap-1.5">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     {d.location?.lastAddress || 'Base Terminal'}
                   </p>
                 </div>
 
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Speed: <strong className="text-slate-800">{d.location?.speed || 0} km/h</strong></span>
-                  <a href={`tel:${d.phone}`} className="text-blue-600 font-bold hover:underline flex items-center gap-1">
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>Speed: <strong className="text-slate-800 dark:text-slate-200">{d.location?.speed || 0} km/h</strong></span>
+                  <a href={`tel:${d.phone}`} className="text-blue-600 dark:text-blue-400 font-bold hover:underline flex items-center gap-1">
                     <Phone className="w-3 h-3" /> Call
                   </a>
                 </div>
@@ -767,14 +767,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
       {/* TAB 3: STUDENT MANAGEMENT */}
       {activeTab === 'students' && (
         <div className="space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <Users className="w-5 h-5 text-blue-600" />
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Users className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                   Registered Student Directory
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   View and manage student profiles, pickup locations, and daily timings.
                 </p>
               </div>
@@ -785,12 +785,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   placeholder="Search student, ID, or area..."
                   value={studentSearch}
                   onChange={(e) => setStudentSearch(e.target.value)}
-                  className="px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 w-48 sm:w-64"
+                  className="px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 w-48 sm:w-64 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
 
                 <button
                   onClick={() => setShowAddStudentModal(true)}
-                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-xs"
+                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   Add Student
@@ -800,8 +800,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
             {/* Students Data Table */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-700">
-                <thead className="bg-slate-50 text-slate-500 font-bold uppercase tracking-wider text-[10px] border-y border-slate-200">
+              <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider text-[10px] border-y border-slate-200 dark:border-slate-700">
                   <tr>
                     <th className="py-3 px-4">Student ID</th>
                     <th className="py-3 px-4">Full Name</th>
@@ -812,34 +812,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredStudents.map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-50/70 transition">
-                      <td className="py-3 px-4 font-mono font-bold text-slate-900">{s.studentIdNumber}</td>
-                      <td className="py-3 px-4 font-semibold text-slate-900">{formatDisplayName(s.fullName)}</td>
+                    <tr key={s.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
+                      <td className="py-3 px-4 font-mono font-bold text-slate-900 dark:text-white">{s.studentIdNumber}</td>
+                      <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{formatDisplayName(s.fullName)}</td>
                       <td className="py-3 px-4">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                             s.gender === 'female'
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : 'bg-blue-50 text-blue-700 border border-blue-200'
+                              ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                              : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
                           }`}
                         >
                           {s.gender}
                         </span>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-800">{s.pickupArea}</div>
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">{s.pickupArea}</div>
                         <div className="text-[11px] text-slate-400 truncate max-w-xs">{s.homeAddress}</div>
                       </td>
-                      <td className="py-3 px-4 font-mono text-slate-600">{s.phone || 'N/A'}</td>
+                      <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-400">{s.phone || 'N/A'}</td>
                       <td className="py-3 px-4">
                         {s.todaySchedule ? (
                           <div className="flex items-center gap-2">
-                            <span className="bg-blue-50 text-blue-800 font-bold px-2 py-0.5 rounded text-[10px]">
+                            <span className="bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-bold px-2 py-0.5 rounded text-[10px]">
                               ↑ {s.todaySchedule.pickupTiming}
                             </span>
-                            <span className="bg-indigo-50 text-indigo-800 font-bold px-2 py-0.5 rounded text-[10px]">
+                            <span className="bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-bold px-2 py-0.5 rounded text-[10px]">
                               ↓ {s.todaySchedule.dropoffTiming}
                             </span>
                           </div>
@@ -850,7 +850,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                       <td className="py-3 px-4 text-right">
                         <button
                           onClick={() => handleRemoveStudent(s.id)}
-                          className="text-slate-400 hover:text-rose-600 p-1.5 transition"
+                          className="text-slate-400 hover:text-rose-600 p-1.5 transition cursor-pointer"
                           title="Remove student"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -868,12 +868,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
       {/* TAB 4: DRIVER & VEHICLE FLEET */}
       {activeTab === 'drivers' && (
         <div className="space-y-6">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2 mb-1">
-              <Car className="w-5 h-5 text-emerald-600" />
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 mb-1">
+              <Car className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
               University Driver & Dedicated Van Roster
             </h2>
-            <p className="text-xs text-slate-500 mb-6">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-6">
               All 3-4 university van drivers are automatically available for daily transportation. No fixed driver rotation.
             </p>
 
@@ -881,24 +881,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
               {drivers.map((d) => (
                 <div
                   key={d.driver.id}
-                  className="p-5 rounded-2xl border border-slate-200 bg-slate-50/70 shadow-xs flex flex-col justify-between gap-4"
+                  className="p-5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 shadow-xs flex flex-col justify-between gap-4"
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-xl bg-slate-900 text-white font-bold text-lg flex items-center justify-center shadow-xs">
+                      <div className="w-12 h-12 rounded-xl bg-slate-900 dark:bg-slate-700 text-white font-bold text-lg flex items-center justify-center shadow-xs">
                         {formatDisplayName(d.user.fullName).charAt(0)}
                       </div>
                       <div>
-                        <h3 className="font-extrabold text-base text-slate-900">{formatDisplayName(d.user.fullName)}</h3>
-                        <p className="text-xs text-slate-500 font-mono mt-0.5">License: {d.driver.licenseNumber}</p>
+                        <h3 className="font-extrabold text-base text-slate-900 dark:text-white">{formatDisplayName(d.user.fullName)}</h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">License: {d.driver.licenseNumber}</p>
                       </div>
                     </div>
 
                     <span
                       className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase ${
                         d.driver.status === 'active'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-200 text-slate-600'
+                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       {d.driver.status}
@@ -906,22 +906,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   </div>
 
                   {/* Vehicle Spec Card */}
-                  <div className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-3 gap-2 text-center text-xs">
+                  <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-700 grid grid-cols-3 gap-2 text-center text-xs">
                     <div>
                       <span className="text-[10px] text-slate-400 block font-medium">Vehicle</span>
-                      <strong className="text-slate-800 block truncate">
+                      <strong className="text-slate-800 dark:text-slate-200 block truncate">
                         {d.vehicle?.model?.trim() || 'Not provided'}
                       </strong>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-400 block font-medium">Color</span>
-                      <strong className="text-slate-800 block truncate">
+                      <strong className="text-slate-800 dark:text-slate-200 block truncate">
                         {d.vehicle?.color?.trim() || 'Not provided'}
                       </strong>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-400 block font-medium">Plate / Seats</span>
-                      <strong className="text-emerald-700 font-bold block truncate">
+                      <strong className="text-emerald-700 dark:text-emerald-400 font-bold block truncate">
                         {d.vehicle?.registrationNumber?.trim()
                           ? `${d.vehicle.registrationNumber}${d.vehicle.capacity ? ` (${d.vehicle.capacity})` : ''}`
                           : 'Not provided'}
@@ -929,12 +929,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-slate-600 pt-2 border-t border-slate-200">
+                  <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400 pt-2 border-t border-slate-200 dark:border-slate-700">
                     <span className="flex items-center gap-1">
                       <Phone className="w-3.5 h-3.5 text-slate-400" />
                       {d.driver.phone || d.user.phone}
                     </span>
-                    <span className="text-slate-500 font-medium">
+                    <span className="text-slate-500 dark:text-slate-400 font-medium">
                       GPS: {d.location?.isSharing ? '🟢 Live' : '⚪ Standby'}
                     </span>
                   </div>
@@ -972,32 +972,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
           {/* Action / Error Feedback */}
           {approvalActionMsg && (
-            <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <div className="p-4 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>{approvalActionMsg}</span>
             </div>
           )}
 
           {approvalErrorMsg && (
-            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <div className="p-4 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in">
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
               <span>{approvalErrorMsg}</span>
             </div>
           )}
 
           {/* Form: Pre-Approve New Driver Email */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
-              <Plus className="w-4 h-4 text-blue-600" />
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2 mb-1">
+              <Plus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               Authorize New Driver Email Address
             </h3>
-            <p className="text-xs text-slate-500 mb-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               Enter the driver's official email address. Once approved, the driver will be authorized to register their account and vehicle.
             </p>
 
             <form onSubmit={handleApproveDriverEmail} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
                   Driver Email *
                 </label>
                 <input
@@ -1006,12 +1006,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   placeholder="e.g. driver.new@uniride.edu"
                   value={whitelistEmailInput}
                   onChange={(e) => setWhitelistEmailInput(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
                   Full Name (Optional)
                 </label>
                 <input
@@ -1019,12 +1019,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   placeholder="Enter driver full name"
                   value={whitelistNameInput}
                   onChange={(e) => setWhitelistNameInput(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
                   Authorization Notes
                 </label>
                 <div className="flex gap-2">
@@ -1033,12 +1033,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                     placeholder="e.g. License Verified / Employee ID"
                     value={whitelistNotesInput}
                     onChange={(e) => setWhitelistNotesInput(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-hidden bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                   <button
                     type="submit"
                     disabled={isApprovingEmail}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-xs transition shrink-0 disabled:opacity-50"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-xs transition shrink-0 disabled:opacity-50 cursor-pointer"
                   >
                     {isApprovingEmail ? 'Approving...' : 'Authorize'}
                   </button>
@@ -1048,23 +1048,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           </div>
 
           {/* Section 1: Pre-Approved Email Whitelist */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-                  <Shield className="w-4 h-4 text-purple-600" />
+                <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-purple-600 dark:text-purple-400" />
                   Pre-Approved Driver Whitelist
                 </h3>
-                <p className="text-xs text-slate-500">Emails authorized to create university driver accounts</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Emails authorized to create university driver accounts</p>
               </div>
-              <span className="px-2.5 py-1 bg-purple-50 text-purple-700 text-xs font-bold rounded-lg border border-purple-200">
+              <span className="px-2.5 py-1 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 text-xs font-bold rounded-lg border border-purple-200 dark:border-purple-800">
                 {driverWhitelist.length} Approved Emails
               </span>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase">
                   <tr>
                     <th className="p-3">Authorized Email</th>
                     <th className="p-3">Driver Name</th>
@@ -1073,29 +1073,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                     <th className="p-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {driverWhitelist.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/60 transition">
-                      <td className="p-3 font-mono font-bold text-slate-900">{formatDisplayEmail(item.email)}</td>
-                      <td className="p-3 text-slate-700">{item.fullName ? formatDisplayName(item.fullName) : '—'}</td>
+                    <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition">
+                      <td className="p-3 font-mono font-bold text-slate-900 dark:text-white">{formatDisplayEmail(item.email)}</td>
+                      <td className="p-3 text-slate-700 dark:text-slate-300">{item.fullName ? formatDisplayName(item.fullName) : '—'}</td>
                       <td className="p-3">
                         <span
                           className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
                             item.status === 'approved'
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                              : 'bg-rose-100 text-rose-800 border border-rose-200'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                              : 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
                           }`}
                         >
                           {item.status}
                         </span>
                       </td>
-                      <td className="p-3 text-slate-500">{item.notes || '—'}</td>
+                      <td className="p-3 text-slate-500 dark:text-slate-400">{item.notes || '—'}</td>
                       <td className="p-3 text-right">
                         {item.status === 'approved' ? (
                           <button
                             type="button"
                             onClick={() => handleRevokeDriverEmail(item.email)}
-                            className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px] transition"
+                            className="px-2.5 py-1 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-lg font-bold text-[11px] transition cursor-pointer"
                           >
                             Revoke Approval
                           </button>
@@ -1114,7 +1114,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                               });
                               await loadDriverApprovals();
                             }}
-                            className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-[11px] transition"
+                            className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg font-bold text-[11px] transition cursor-pointer"
                           >
                             Re-Approve
                           </button>
@@ -1135,23 +1135,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           </div>
 
           {/* Section 2: Registered Driver Accounts & Approvals */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
-                  <Car className="w-4 h-4 text-emerald-600" />
+                <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <Car className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   Registered Driver Accounts & Authorization Status
                 </h3>
-                <p className="text-xs text-slate-500">Only approved drivers can access the Driver Terminal and view student requests</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Only approved drivers can access the Driver Terminal and view student requests</p>
               </div>
-              <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200">
+              <span className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold rounded-lg border border-emerald-200 dark:border-emerald-800">
                 {registeredDriversList.length} Registered Drivers
               </span>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase">
                   <tr>
                     <th className="p-3">Driver</th>
                     <th className="p-3">Contact</th>
@@ -1160,16 +1160,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                     <th className="p-3 text-right">Approval Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {registeredDriversList.map((d) => (
-                    <tr key={d.driverId} className="hover:bg-slate-50/60 transition">
+                    <tr key={d.driverId} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition">
                       <td className="p-3">
-                        <div className="font-bold text-slate-900">{formatDisplayName(d.fullName)}</div>
+                        <div className="font-bold text-slate-900 dark:text-white">{formatDisplayName(d.fullName)}</div>
                         <div className="text-[10px] text-slate-400 font-mono">{formatDisplayEmail(d.email)}</div>
                       </td>
-                      <td className="p-3 text-slate-700">{d.phone || '—'}</td>
+                      <td className="p-3 text-slate-700 dark:text-slate-300">{d.phone || '—'}</td>
                       <td className="p-3">
-                        <div className="font-semibold text-slate-800">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
                           {d.vehicle?.model?.trim() || 'Not provided'}
                         </div>
                         <div className="text-[10px] text-slate-400 font-mono">
@@ -1180,10 +1180,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                         <span
                           className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
                             d.status === 'approved' || d.status === 'active'
-                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                               : d.status === 'rejected'
-                              ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                              : 'bg-amber-100 text-amber-800 border border-amber-200'
+                              ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                              : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
                           }`}
                         >
                           {d.status || 'approved'}
@@ -1194,7 +1194,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                           <button
                             type="button"
                             onClick={() => handleUpdateDriverStatus(d.driverId, 'approved')}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] transition shadow-2xs"
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] transition shadow-2xs cursor-pointer"
                           >
                             Approve
                           </button>
@@ -1203,7 +1203,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                           <button
                             type="button"
                             onClick={() => handleUpdateDriverStatus(d.driverId, 'rejected')}
-                            className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-[11px] transition"
+                            className="px-2.5 py-1 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-lg font-bold text-[11px] transition cursor-pointer"
                           >
                             Reject
                           </button>
@@ -1230,9 +1230,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Pickup Timings Distribution */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-4">
-                <Clock className="w-5 h-5 text-blue-600" />
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2 mb-4">
+                <Clock className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                 Morning Pickup Timing Distribution
               </h3>
 
@@ -1241,11 +1241,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   const pct = stats?.activeDailySchedules ? Math.round((count / stats.activeDailySchedules) * 100) : 0;
                   return (
                     <div key={time} className="space-y-1">
-                      <div className="flex justify-between text-xs font-bold text-slate-700">
+                      <div className="flex justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
                         <span>{time} Slot</span>
                         <span>{count} Students ({pct}%)</span>
                       </div>
-                      <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
+                      <div className="h-3 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className="h-full bg-blue-600 rounded-full transition-all duration-500"
                           style={{ width: `${Math.max(5, pct)}%` }}
@@ -1258,9 +1258,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
             </div>
 
             {/* Drop-off Timings Distribution */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 mb-4">
-                <Clock className="w-5 h-5 text-indigo-600" />
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2 mb-4">
+                <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                 Afternoon Drop-off Timing Distribution
               </h3>
 
@@ -1269,11 +1269,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   const pct = stats?.activeDailySchedules ? Math.round((count / stats.activeDailySchedules) * 100) : 0;
                   return (
                     <div key={time} className="space-y-1">
-                      <div className="flex justify-between text-xs font-bold text-slate-700">
+                      <div className="flex justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
                         <span>{time} Slot</span>
                         <span>{count} Students ({pct}%)</span>
                       </div>
-                      <div className="h-3 bg-slate-100 rounded-full overflow-hidden">
+                      <div className="h-3 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className="h-full bg-indigo-600 rounded-full transition-all duration-500"
                           style={{ width: `${Math.max(5, pct)}%` }}
@@ -1291,12 +1291,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
       {/* REASSIGN DRIVER MODAL */}
       {reassignModalTrip && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
-            <h3 className="text-base font-bold text-slate-900 mb-2">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 dark:bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white mb-2">
               Reassign Driver for {reassignModalTrip.tripType.toUpperCase()} ({reassignModalTrip.timing})
             </h3>
-            <p className="text-xs text-slate-500 mb-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               Select an available driver for this trip ({reassignModalTrip.stops?.length || 0} students):
             </p>
 
@@ -1305,14 +1305,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                 <button
                   key={d.driver.id}
                   onClick={() => setSelectedNewDriverId(d.driver.id)}
-                  className={`w-full p-3 rounded-xl border text-left text-xs transition flex items-center justify-between ${
+                  className={`w-full p-3 rounded-xl border text-left text-xs transition flex items-center justify-between cursor-pointer ${
                     selectedNewDriverId === d.driver.id
-                      ? 'border-blue-600 bg-blue-50 text-blue-900 font-bold'
-                      : 'border-slate-200 hover:bg-slate-50 text-slate-800'
+                      ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 font-bold'
+                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200'
                   }`}
                 >
                   <span>{formatDisplayName(d.user.fullName)}</span>
-                  <span className="text-slate-500 font-medium">
+                  <span className="text-slate-500 dark:text-slate-400 font-medium">
                     {d.vehicle?.model?.trim()
                       ? `${d.vehicle.model}${d.vehicle.capacity ? ` (${d.vehicle.capacity} Seats)` : ''}`
                       : 'Vehicle not provided'}
@@ -1324,13 +1324,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
             <div className="flex items-center justify-end gap-3">
               <button
                 onClick={() => setReassignModalTrip(null)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50"
+                className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 onClick={handleSaveDriverReassign}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm"
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm cursor-pointer"
               >
                 Confirm Reassignment
               </button>
@@ -1341,31 +1341,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
       {/* ADD STUDENT MODAL */}
       {showAddStudentModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-900">Add New Student to Rove</h3>
-              <button onClick={() => setShowAddStudentModal(false)} className="text-slate-400 p-1">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 dark:bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">Add New Student to Rove</h3>
+              <button onClick={() => setShowAddStudentModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer">
                 ✕
               </button>
             </div>
 
             <form onSubmit={handleAddStudent} className="space-y-3 pt-4">
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Student Full Name</label>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">Student Full Name</label>
                 <input
                   type="text"
                   required
                   value={newStudentForm.fullName}
                   onChange={(e) => setNewStudentForm({ ...newStudentForm, fullName: e.target.value })}
                   placeholder="Enter full name"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">Student ID Number</label>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">Student ID Number</label>
                   <input
                     type="text"
                     required
@@ -1374,15 +1374,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                       setNewStudentForm({ ...newStudentForm, studentIdNumber: e.target.value })
                     }
                     placeholder="Enter student ID number"
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">Gender</label>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">Gender</label>
                   <select
                     value={newStudentForm.gender}
                     onChange={(e) => setNewStudentForm({ ...newStudentForm, gender: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   >
                     <option value="female">Female</option>
                     <option value="male">Male</option>
@@ -1392,36 +1392,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">University Email</label>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">University Email</label>
                 <input
                   type="email"
                   required
                   value={newStudentForm.email}
                   onChange={(e) => setNewStudentForm({ ...newStudentForm, email: e.target.value })}
                   placeholder="Enter university email address"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Phone Number</label>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">Phone Number</label>
                 <input
                   type="text"
                   value={newStudentForm.phone}
                   onChange={(e) => setNewStudentForm({ ...newStudentForm, phone: e.target.value })}
                   placeholder="Enter phone number"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Pickup Area & Address</label>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">Pickup Area & Address</label>
                 <input
                   type="text"
                   value={newStudentForm.homeAddress}
                   onChange={(e) => setNewStudentForm({ ...newStudentForm, homeAddress: e.target.value })}
                   placeholder="Enter pickup address"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
 
@@ -1429,13 +1429,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                 <button
                   type="button"
                   onClick={() => setShowAddStudentModal(false)}
-                  className="px-4 py-2 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50"
+                  className="px-4 py-2 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm cursor-pointer"
                 >
                   Create Student Account
                 </button>

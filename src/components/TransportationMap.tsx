@@ -52,7 +52,7 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
   routeInfo = null,
   routeUnavailableReason = null,
   showRouteLine = true,
-  className = 'h-96 w-full rounded-2xl overflow-hidden shadow-sm border border-slate-200 relative',
+  className = 'h-96 w-full rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-slate-700 relative',
   interactive = true,
   scrollWheelZoom = false,
   isActiveRide = true,
@@ -267,11 +267,11 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
 
       const popupContent = `
         <div class="p-1.5 font-sans min-w-[160px]">
-          <p class="font-extrabold text-sm text-slate-900">${m.title}</p>
-          ${m.subtitle ? `<p class="text-xs text-slate-600 mt-0.5 leading-snug">${m.subtitle}</p>` : ''}
+          <p class="font-extrabold text-sm text-slate-900 dark:text-white">${m.title}</p>
+          ${m.subtitle ? `<p class="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">${m.subtitle}</p>` : ''}
           ${
             m.badge
-              ? `<span class="inline-block mt-1.5 bg-slate-900 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs">${m.badge}</span>`
+              ? `<span class="inline-block mt-1.5 bg-slate-900 dark:bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs">${m.badge}</span>`
               : ''
           }
         </div>

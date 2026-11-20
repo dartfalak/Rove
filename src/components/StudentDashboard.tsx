@@ -1125,7 +1125,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     >
                       <Clock className={`w-4 h-4 ${isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'}`} />
                       <span className="font-bold text-sm">{item.time}</span>
-                      <span className="text-[10px] text-slate-500 dark:text-slate-400">{item.label}</span>
                     </button>
                   );
                 })}
@@ -1160,7 +1159,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             </div>
 
-            {/* THIRD: ROVE SMART SCHEDULING ENGINE */}
+            {/* THIRD: RIDE OVERVIEW */}
             <div className="mb-6" data-testid="section-smart-scheduling-engine">
               {scheduleCalc ? (
                 <div className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-slate-800/90 dark:to-indigo-950/60 border border-blue-200 dark:border-slate-700 rounded-2xl p-4 space-y-2.5">
@@ -1168,7 +1167,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <div className="flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full bg-blue-600 dark:bg-blue-400 animate-pulse" />
                       <span className="text-xs font-bold uppercase tracking-wider text-blue-900 dark:text-blue-200">
-                        Rove Smart Scheduling Engine
+                        Ride Overview
                       </span>
                     </div>
                   </div>
@@ -1177,19 +1176,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100 dark:border-slate-700">
                       <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase">Route Distance</div>
                       <div className="font-extrabold text-slate-900 dark:text-white text-sm mt-0.5">{scheduleCalc.distanceKm} km</div>
-                      <div className="text-[10px] text-slate-400 dark:text-slate-500">Doorstep to Campus</div>
                     </div>
 
                     <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100 dark:border-slate-700">
                       <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase">Est. Transit Time</div>
                       <div className="font-extrabold text-slate-900 dark:text-white text-sm mt-0.5">{scheduleCalc.travelMinutes} mins</div>
-                      <div className="text-[10px] text-slate-400 dark:text-slate-500">Estimated travel</div>
                     </div>
 
                     <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xs p-2.5 rounded-xl border border-blue-100 dark:border-slate-700">
                       <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase">Class Start Time</div>
                       <div className="font-extrabold text-blue-700 dark:text-blue-400 text-sm mt-0.5">{selectedClassStartTime}</div>
-                      <div className="text-[10px] text-blue-600 dark:text-blue-400 font-medium">Selected shift</div>
                     </div>
                   </div>
                 </div>
@@ -1198,7 +1194,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500" />
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                      Rove Smart Scheduling Engine
+                      Ride Overview
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400">

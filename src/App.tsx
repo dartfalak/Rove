@@ -153,27 +153,37 @@ function AppContent() {
             </div>
           </div>
 
-          {/* Theme Toggle, User Profile & Log Out */}
-          <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
-            <ThemeToggle />
+          {/* Header Controls (L -> R): Email | Name & Profile Icon | Circular Theme Toggle | Sign Out */}
+          <div
+            data-testid="header-right-controls"
+            className="ml-auto flex items-center justify-end gap-2.5 sm:gap-3.5 min-w-0 shrink-0"
+          >
+            {/* 1. User Email Address */}
+            <span
+              data-testid="header-user-email"
+              title={formatDisplayEmail(currentUser.email)}
+              className="hidden sm:inline-flex items-center text-xs font-medium text-slate-500 dark:text-slate-400 lowercase truncate max-w-[150px] md:max-w-[220px] lg:max-w-[280px] pr-2.5 border-r border-slate-200 dark:border-slate-700/80"
+            >
+              {formatDisplayEmail(currentUser.email)}
+            </span>
 
-            <div className="flex items-center gap-2.5 text-right">
-              <div className="hidden sm:block">
-                <div className="text-xs font-bold text-slate-900 dark:text-white">
-                  {formatDisplayName(currentUser.fullName)}
-                </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 lowercase">
-                  {formatDisplayEmail(currentUser.email)}
-                </div>
-              </div>
+            {/* 2. User Name / Profile & Profile Icon */}
+            <div
+              data-testid="header-user-profile"
+              className="flex items-center gap-2.5 shrink-0"
+            >
+              <span className="hidden md:inline-block text-xs font-bold text-slate-900 dark:text-white whitespace-nowrap max-w-[160px] truncate">
+                {formatDisplayName(currentUser.fullName)}
+              </span>
               <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shadow-sm ${
+                className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shadow-sm shrink-0 ${
                   currentUser.role === 'student'
                     ? 'bg-blue-600 text-white'
                     : currentUser.role === 'driver'
                     ? 'bg-emerald-600 text-white'
                     : 'bg-purple-600 text-white'
                 }`}
+                title={`${formatDisplayName(currentUser.fullName)} (${formatDisplayEmail(currentUser.email)})`}
               >
                 {currentUser.role === 'student' ? (
                   <GraduationCap className="w-5 h-5" />
@@ -183,10 +193,15 @@ function AppContent() {
               </div>
             </div>
 
+            {/* 3. Single Circular Light/Dark Mode Toggle */}
+            <ThemeToggle />
+
+            {/* 4. Sign Out Button (Far Right) */}
             <button
               type="button"
+              data-testid="header-signout-btn"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:hover:bg-rose-950/60 dark:hover:text-rose-300 dark:hover:border-rose-800 dark:text-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-3 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:hover:bg-rose-950/60 dark:hover:text-rose-300 dark:hover:border-rose-800 dark:text-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
               title="Sign Out of Rove"
             >
               <LogOut className="w-3.5 h-3.5" />

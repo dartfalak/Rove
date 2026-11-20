@@ -89,33 +89,17 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ className = '' }) => {
       aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
       aria-pressed={isDark}
       title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer shadow-2xs select-none ${
+      className={`w-9 h-9 rounded-full inline-flex items-center justify-center border transition-all duration-200 cursor-pointer shadow-2xs shrink-0 focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${
         isDark
-          ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
-          : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+          ? 'bg-slate-800 hover:bg-slate-700 text-amber-400 border-slate-700'
+          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
       } ${className}`}
     >
-      <span
-        className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors ${
-          !isDark
-            ? 'bg-amber-400 text-slate-950 shadow-2xs'
-            : 'text-slate-400'
-        }`}
-      >
-        <Sun className="w-3.5 h-3.5" />
-      </span>
-      <span
-        className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors ${
-          isDark
-            ? 'bg-indigo-500 text-white shadow-2xs'
-            : 'text-slate-500'
-        }`}
-      >
-        <Moon className="w-3.5 h-3.5" />
-      </span>
-      <span className="hidden md:inline pr-1">
-        {isDark ? 'Dark' : 'Light'}
-      </span>
+      {isDark ? (
+        <Sun className="w-4 h-4" aria-hidden="true" data-testid="theme-icon-sun" />
+      ) : (
+        <Moon className="w-4 h-4" aria-hidden="true" data-testid="theme-icon-moon" />
+      )}
     </button>
   );
 };

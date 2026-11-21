@@ -19,6 +19,8 @@ export const users = pgTable('users', {
   role: text('role').notNull().default('student'), // 'student' | 'driver' | 'admin'
   avatarUrl: text('avatar_url'),
   passwordHash: text('password_hash'),
+  emailVerified: boolean('email_verified').notNull().default(false),
+  emailVerifiedAt: timestamp('email_verified_at'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -236,4 +238,31 @@ export const approvedDriverEmails = pgTable('approved_driver_emails', {
   notes: text('notes').default('Pre-approved by Transport Administration'),
   createdAt: timestamp('created_at').defaultNow(),
 });
+
+// Secure Email OTP Verifications (hashed OTPs, 5-minute TTL, cooldown & attempt limits)
+export const emailOtpVerifications = pgTable('email_otp_verifications', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  email: text('email').notNull(),
+  role: text('role').notNull(), // 'student' | 'driver'
+  otpHash: text('otp_hash').notNull(),
+  salt: text('salt').notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  lastSentAt: timestamp('last_sent_at').notNull().defaultNow(),
+  resendCount: integer('resend_count').notNull().default(0),
+  attemptCount: integer('attempt_count').notNull().default(0),
+  isUsed: boolean('is_used').notNull().default(false),
+  usedAt: timestamp('used_at'),
+  invalidatedAt: timestamp('invalidated_at'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const emailOtpVerificationsRelations = relations(emailOtpVerifications, ({ one }) => ({
+  user: one(users, {
+    fields: [emailOtpVerifications.userId],
+    references: [users.id],
+  }),
+}));
 

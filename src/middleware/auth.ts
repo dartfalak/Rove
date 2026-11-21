@@ -66,7 +66,14 @@ export const authenticateUser = async (
     // Look up user in database
     const existingUsers = await db.select().from(users).where(eq(users.uid, resolvedUid));
     if (existingUsers.length > 0) {
-      req.user = existingUsers[0] as AppUser;
+      const found = existingUsers[0];
+      if (!found.emailVerified && found.role !== 'admin') {
+        return res.status(403).json({
+          error: 'Please verify your email address before accessing your Rove account.',
+          requiresEmailVerification: true,
+        });
+      }
+      req.user = found as AppUser;
       return next();
     }
 

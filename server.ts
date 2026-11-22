@@ -1,9 +1,9 @@
+import 'dotenv/config';
 import crypto from 'crypto';
 import express from 'express';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import * as dotenv from 'dotenv';
 import { WebSocketServer, WebSocket } from 'ws';
 import { db } from './src/db/index.ts';
 import {
@@ -51,6 +51,7 @@ import { validatePakistaniPhone } from './src/utils/phoneValidation.ts';
 import { calculatePickupTimeOneHourBefore } from './src/utils/rideScheduleHelper.ts';
 import {
   EmailConfigurationError,
+  EmailDeliveryError,
   getEmailProviderStatus,
   sendVerificationOtpEmail,
 } from './src/server/emailService.ts';
@@ -63,8 +64,6 @@ import {
   OtpValidationError,
   verifyUserEmailOtp,
 } from './src/server/otpService.ts';
-
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -442,6 +441,9 @@ app.post('/api/auth/student/register', async (req, res) => {
       if (emailErr instanceof EmailConfigurationError) {
         return res.status(503).json({ error: emailErr.message });
       }
+      if (emailErr instanceof EmailDeliveryError) {
+        return res.status(502).json({ error: emailErr.message });
+      }
       return res.status(502).json({
         error: 'Unable to send verification email right now. Please verify your email address and try again.',
       });
@@ -674,11 +676,15 @@ app.post('/api/auth/driver/register', async (req, res) => {
         recipientName: newUser.fullName,
       });
     } catch (emailErr: any) {
-      // Roll back newly inserted unverified driver account on delivery failure
+      // Roll back newly inserted unverified driver account & any vehicle row on delivery failure
+      await db.delete(vehicles).where(eq(vehicles.driverId, newDriverProfile.id));
       await db.delete(users).where(eq(users.id, newUser.id));
       console.error('Failed to send driver verification email:', emailErr);
       if (emailErr instanceof EmailConfigurationError) {
         return res.status(503).json({ error: emailErr.message });
+      }
+      if (emailErr instanceof EmailDeliveryError) {
+        return res.status(502).json({ error: emailErr.message });
       }
       return res.status(502).json({
         error: 'Unable to send verification email right now. Please verify your email address and try again.',
@@ -919,6 +925,9 @@ app.post('/api/auth/resend-otp', async (req, res) => {
       console.error('Resend OTP email delivery failed:', emailErr);
       if (emailErr instanceof EmailConfigurationError) {
         return res.status(503).json({ error: emailErr.message });
+      }
+      if (emailErr instanceof EmailDeliveryError) {
+        return res.status(502).json({ error: emailErr.message });
       }
       return res.status(502).json({ error: 'Failed to send verification email. Please try again.' });
     }

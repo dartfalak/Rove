@@ -9,11 +9,16 @@ export const OTP_MAX_ATTEMPTS = 5;
 export const OTP_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const OTP_MAX_ISSUES_PER_WINDOW = 6; // Initial + 5 resends per 15 mins
 
-// Runtime secret read from environment with strong random in-memory fallback (never hardcoded literal)
-const OTP_HMAC_SECRET =
-  process.env.OTP_SECRET?.trim() ||
-  process.env.AUTH_SECRET?.trim() ||
-  crypto.randomBytes(32).toString('hex');
+// Dynamic secret read from environment with strong random in-memory fallback (never hardcoded literal)
+let cachedFallbackSecret: string | null = null;
+function getOtpHmacSecret(): string {
+  const configured = process.env.OTP_SECRET?.trim() || process.env.AUTH_SECRET?.trim();
+  if (configured) return configured;
+  if (!cachedFallbackSecret) {
+    cachedFallbackSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return cachedFallbackSecret;
+}
 
 export function generateSixDigitOtp(): string {
   return crypto.randomInt(100000, 1000000).toString();
@@ -21,7 +26,7 @@ export function generateSixDigitOtp(): string {
 
 export function hashOtp(otp: string, salt: string): string {
   return crypto
-    .createHmac('sha256', OTP_HMAC_SECRET)
+    .createHmac('sha256', getOtpHmacSecret())
     .update(`${salt}:${otp}`)
     .digest('hex');
 }

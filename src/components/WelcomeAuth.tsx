@@ -29,12 +29,48 @@ interface WelcomeAuthProps {
 }
 
 interface VerificationState {
+  registrationRef?: string;
   email: string;
   role: 'student' | 'driver';
   cooldownRemaining: number;
   expiresAtMs: number;
   isResending: boolean;
   sourceMode: 'register' | 'login';
+}
+
+const PENDING_VERIFY_STORAGE_KEY = 'rove_pending_verify_ref';
+
+function getStoredPendingVerifyRef(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const urlRef = new URLSearchParams(window.location.search).get('verify')?.trim();
+    if (urlRef) return urlRef;
+    const sessionRef = window.sessionStorage.getItem(PENDING_VERIFY_STORAGE_KEY)?.trim();
+    return sessionRef || null;
+  } catch {
+    return null;
+  }
+}
+
+function persistPendingVerifyRef(ref?: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (ref && ref.trim()) {
+      window.sessionStorage.setItem(PENDING_VERIFY_STORAGE_KEY, ref.trim());
+    } else {
+      window.sessionStorage.removeItem(PENDING_VERIFY_STORAGE_KEY);
+    }
+
+    const url = new URL(window.location.href);
+    if (ref && ref.trim()) {
+      url.searchParams.set('verify', ref.trim());
+    } else {
+      url.searchParams.delete('verify');
+    }
+    window.history.replaceState(null, '', url.toString());
+  } catch {
+    // Ignore storage/history restrictions
+  }
 }
 
 function formatSecondsCountdown(totalSeconds: number): string {
@@ -50,11 +86,15 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
   // Loading, Success & Error states
   const [loading, setLoading] = useState(false);
+  const [restoringPending, setRestoringPending] = useState<boolean>(() =>
+    Boolean(getStoredPendingVerifyRef())
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Unverified Login / Duplicate Unverified Registration quick-action state
   const [pendingVerifyShortcut, setPendingVerifyShortcut] = useState<{
+    registrationRef?: string;
     email: string;
     role: 'student' | 'driver';
     sourceMode: 'register' | 'login';
@@ -96,6 +136,60 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   // Driver Form State
   const [driverForm, setDriverForm] = useState(initialDriverForm);
 
+  // Restore active pending email verification seamlessly across browser refreshes
+  useEffect(() => {
+    const pendingRef = getStoredPendingVerifyRef();
+    if (!pendingRef) {
+      setRestoringPending(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/auth/pending-registration?ref=${encodeURIComponent(pendingRef)}`
+        );
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+
+        if (res.ok && data.found && data.status === 'pending') {
+          enterOtpVerificationScreen({
+            registrationRef: data.registrationRef || pendingRef,
+            email: data.email,
+            role: data.role === 'driver' ? 'driver' : 'student',
+            cooldownSeconds: data.cooldownSeconds ?? 0,
+            expiresInSeconds: data.expiresInSeconds ?? 300,
+            sourceMode: 'register',
+          });
+        } else if (res.ok && data.found && data.status === 'verified') {
+          persistPendingVerifyRef(null);
+          const role = data.role === 'driver' ? 'driver' : 'student';
+          setSelectedRole(role);
+          setAuthMode('login');
+          if (role === 'student') {
+            setStudentForm((prev) => ({ ...prev, email: data.email || prev.email }));
+          } else {
+            setDriverForm((prev) => ({ ...prev, email: data.email || prev.email }));
+          }
+          setSuccessMsg('Email verified successfully! You can now sign in to your Rove account.');
+        } else {
+          persistPendingVerifyRef(null);
+        }
+      } catch {
+        // Leave stored ref untouched on transient network error so manual reload can retry
+      } finally {
+        if (!cancelled) {
+          setRestoringPending(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 1-second timer for Resend OTP cooldown & 5-minute OTP expiration countdown
   useEffect(() => {
     if (!verificationState) return;
@@ -135,6 +229,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   }, [Boolean(verificationState)]);
 
   const enterOtpVerificationScreen = (params: {
+    registrationRef?: string;
     email: string;
     role: 'student' | 'driver';
     cooldownSeconds?: number;
@@ -150,7 +245,11 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
     setErrorMsg(params.errorBanner ?? null);
     const expiresInSec = params.expiresInSeconds ?? 300;
     setExpiryRemaining(expiresInSec);
+    if (params.registrationRef) {
+      persistPendingVerifyRef(params.registrationRef);
+    }
     setVerificationState({
+      registrationRef: params.registrationRef,
       email: params.email,
       role: params.role,
       cooldownRemaining: params.cooldownSeconds ?? 30,
@@ -162,6 +261,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
   // Triggered when an unverified user tries to log in or re-register and clicks Verify Email / Resend OTP
   const handleOpenOrResendVerification = async (target: {
+    registrationRef?: string;
     email: string;
     role: 'student' | 'driver';
     sourceMode: 'register' | 'login';
@@ -174,6 +274,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          registrationRef: target.registrationRef,
           email: target.email,
           role: target.role,
         }),
@@ -182,6 +283,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
       if (res.ok) {
         enterOtpVerificationScreen({
+          registrationRef: data.registrationRef || target.registrationRef,
           email: data.email || target.email,
           role: target.role,
           cooldownSeconds: data.cooldownSeconds ?? 30,
@@ -192,6 +294,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         });
       } else if (res.status === 429) {
         enterOtpVerificationScreen({
+          registrationRef: target.registrationRef,
           email: target.email,
           role: target.role,
           cooldownSeconds: data.retryAfterSeconds ?? 30,
@@ -301,6 +404,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          registrationRef: verificationState.registrationRef,
           email: verificationState.email,
           otp: code,
           role: verificationState.role,
@@ -313,9 +417,11 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         return;
       }
 
-      // Email verified: preserve login email prefill, clear password/signup form, return to Sign In
+      // Email verified: clear persisted ref, preserve login email prefill, clear password/signup form, return to Sign In
       const verifiedRole = verificationState.role;
       const verifiedEmail = verificationState.email;
+
+      persistPendingVerifyRef(null);
 
       if (verifiedRole === 'student') {
         setStudentForm({ ...initialStudentForm, email: verifiedEmail });
@@ -353,6 +459,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          registrationRef: verificationState.registrationRef,
           email: verificationState.email,
           role: verificationState.role,
         }),
@@ -378,12 +485,15 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       }
 
       const nextExpiresSec = data.expiresInSeconds ?? 300;
+      const nextRef = data.registrationRef || verificationState.registrationRef;
+      if (nextRef) persistPendingVerifyRef(nextRef);
       setOtpDigits(['', '', '', '', '', '']);
       setExpiryRemaining(nextExpiresSec);
       setVerificationState((prev) =>
         prev
           ? {
               ...prev,
+              registrationRef: nextRef,
               cooldownRemaining: data.cooldownSeconds ?? 30,
               expiresAtMs: Date.now() + nextExpiresSec * 1000,
               isResending: false,
@@ -427,6 +537,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         if (!res.ok) {
           if (res.status === 403 && data.requiresEmailVerification) {
             setPendingVerifyShortcut({
+              registrationRef: data.registrationRef,
               email: data.email || studentForm.email.trim().toLowerCase(),
               role: 'student',
               sourceMode: 'login',
@@ -470,6 +581,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       if (!res.ok) {
         if (res.status === 409 && data.requiresEmailVerification) {
           setPendingVerifyShortcut({
+            registrationRef: data.registrationRef,
             email: data.email || studentForm.email.trim().toLowerCase(),
             role: 'student',
             sourceMode: 'register',
@@ -480,6 +592,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
       // Transition to dedicated Email OTP Verification screen (keep form intact in case user clicks Back to fix email)
       enterOtpVerificationScreen({
+        registrationRef: data.registrationRef,
         email: data.email || studentForm.email.trim().toLowerCase(),
         role: 'student',
         cooldownSeconds: data.cooldownSeconds ?? 30,
@@ -523,6 +636,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         if (!res.ok) {
           if (res.status === 403 && data.requiresEmailVerification) {
             setPendingVerifyShortcut({
+              registrationRef: data.registrationRef,
               email: data.email || driverForm.email.trim().toLowerCase(),
               role: 'driver',
               sourceMode: 'login',
@@ -566,6 +680,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       if (!res.ok) {
         if (res.status === 409 && data.requiresEmailVerification) {
           setPendingVerifyShortcut({
+            registrationRef: data.registrationRef,
             email: data.email || driverForm.email.trim().toLowerCase(),
             role: 'driver',
             sourceMode: 'register',
@@ -576,6 +691,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
       // Transition to dedicated Email OTP Verification screen (keep form intact in case user clicks Back to fix email)
       enterOtpVerificationScreen({
+        registrationRef: data.registrationRef,
         email: data.email || driverForm.email.trim().toLowerCase(),
         role: 'driver',
         cooldownSeconds: data.cooldownSeconds ?? 30,
@@ -612,8 +728,18 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         </p>
       </div>
 
+      {/* RESTORING PENDING VERIFICATION STATE */}
+      {restoringPending && !verificationState && (
+        <div className="w-full max-w-lg bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-2xl flex flex-col items-center justify-center gap-3 text-center">
+          <Loader2 className="w-7 h-7 animate-spin text-blue-600 dark:text-blue-400" />
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+            Restoring your pending email verification...
+          </p>
+        </div>
+      )}
+
       {/* STAGE 1: ROLE SELECTION WELCOME SCREEN */}
-      {!selectedRole && !verificationState && (
+      {!restoringPending && !selectedRole && !verificationState && (
         <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-2 gap-6 animate-in fade-in zoom-in-95 duration-200">
           {/* STUDENT EXPERIENCE CARD */}
           <button
@@ -697,6 +823,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               onClick={() => {
                 const targetRole = verificationState.role;
                 const returnMode = verificationState.sourceMode;
+                persistPendingVerifyRef(null);
                 setVerificationState(null);
                 setOtpDigits(['', '', '', '', '', '']);
                 setErrorMsg(null);
@@ -969,6 +1096,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     data-testid="login-enter-otp-btn"
                     onClick={() =>
                       enterOtpVerificationScreen({
+                        registrationRef: pendingVerifyShortcut.registrationRef,
                         email: pendingVerifyShortcut.email,
                         role: pendingVerifyShortcut.role,
                         cooldownSeconds: 0,

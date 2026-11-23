@@ -3,6 +3,7 @@ import {
   boolean,
   doublePrecision,
   integer,
+  jsonb,
   pgTable,
   serial,
   text,
@@ -239,12 +240,32 @@ export const approvedDriverEmails = pgTable('approved_driver_emails', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+// Persistent Pending Registrations (survives page refresh & ties OTP directly to registrationRef)
+export const pendingRegistrations = pgTable('pending_registrations', {
+  id: serial('id').primaryKey(),
+  registrationRef: text('registration_ref').notNull().unique(),
+  email: text('email').notNull(),
+  role: text('role').notNull(), // 'student' | 'driver'
+  fullName: text('full_name').notNull(),
+  phone: text('phone').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  profilePayload: jsonb('profile_payload').$type<Record<string, any>>().notNull(),
+  status: text('status').notNull().default('pending'), // 'pending' | 'verified' | 'superseded'
+  completedUserId: integer('completed_user_id').references(() => users.id, { onDelete: 'set null' }),
+  verifiedAt: timestamp('verified_at'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 // Secure Email OTP Verifications (hashed OTPs, 5-minute TTL, cooldown & attempt limits)
 export const emailOtpVerifications = pgTable('email_otp_verifications', {
   id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  pendingRegistrationId: integer('pending_registration_id').references(
+    () => pendingRegistrations.id,
+    { onDelete: 'cascade' }
+  ),
+  registrationRef: text('registration_ref'),
   email: text('email').notNull(),
   role: text('role').notNull(), // 'student' | 'driver'
   otpHash: text('otp_hash').notNull(),
@@ -259,10 +280,23 @@ export const emailOtpVerifications = pgTable('email_otp_verifications', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+export const pendingRegistrationsRelations = relations(pendingRegistrations, ({ one, many }) => ({
+  completedUser: one(users, {
+    fields: [pendingRegistrations.completedUserId],
+    references: [users.id],
+  }),
+  otps: many(emailOtpVerifications),
+}));
+
 export const emailOtpVerificationsRelations = relations(emailOtpVerifications, ({ one }) => ({
   user: one(users, {
     fields: [emailOtpVerifications.userId],
     references: [users.id],
   }),
+  pendingRegistration: one(pendingRegistrations, {
+    fields: [emailOtpVerifications.pendingRegistrationId],
+    references: [pendingRegistrations.id],
+  }),
 }));
+
 

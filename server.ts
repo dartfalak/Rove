@@ -12,12 +12,13 @@ import {
   driverAssignments,
   driverLocations,
   driverProfiles,
+  pendingRegistrations,
   studentProfiles,
   trips,
   users,
   vehicles,
 } from './src/db/schema.ts';
-import { and, desc, eq, inArray, ne, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import {
   authenticateUser,
   AuthRequest,
@@ -56,8 +57,14 @@ import {
   sendVerificationOtpEmail,
 } from './src/server/emailService.ts';
 import {
+  findActivePendingRegistrationByEmail,
+  findPendingRegistrationByRef,
+  findUserByNormalizedEmail,
+  generateRegistrationRef,
+  getPendingRegistrationStatus,
   invalidateOtpRecord,
   issueEmailOtp,
+  normalizeEmail,
   OTP_RESEND_COOLDOWN_MS,
   OTP_TTL_MS,
   OtpRateLimitError,
@@ -321,7 +328,7 @@ app.post('/api/auth/logout', authenticateUser, async (req: AuthRequest, res) => 
   }
 });
 
-// Student Sign-Up (creates unverified account and sends real 6-digit email OTP)
+// Student Sign-Up (persists pending_registration + issues linked 6-digit email OTP)
 app.post('/api/auth/student/register', async (req, res) => {
   try {
     const {
@@ -343,7 +350,7 @@ app.post('/api/auth/student/register', async (req, res) => {
         .json({ error: 'Full name, email, password, Student ID, and phone number are required.' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = normalizeEmail(email);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
@@ -357,19 +364,15 @@ app.post('/api/auth/student/register', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
-    // Check if user already exists (never allow duplicate accounts or bypassing verification)
-    const existing = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, cleanEmail));
-
-    if (existing.length > 0) {
-      if (!existing[0].emailVerified && existing[0].role === 'student') {
+    // Check if verified/legacy user already exists
+    const existingUser = await findUserByNormalizedEmail(cleanEmail);
+    if (existingUser) {
+      if (!existingUser.emailVerified && existingUser.role === 'student') {
         return res.status(409).json({
           error:
             'An account with this email is already registered and awaiting email verification. Please enter your verification code or request a new OTP.',
           requiresEmailVerification: true,
-          email: existing[0].email,
+          email: existingUser.email,
           role: 'student',
         });
       }
@@ -383,22 +386,6 @@ app.post('/api/auth/student/register', async (req, res) => {
       });
     }
 
-    const uid = `student-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-    const passwordHash = hashPassword(password);
-
-    const [newUser] = await db
-      .insert(users)
-      .values({
-        uid,
-        email: cleanEmail,
-        fullName: fullName.trim(),
-        phone: phoneCheck.formatted,
-        role: 'student',
-        passwordHash,
-        emailVerified: false,
-      })
-      .returning();
-
     const hasProvidedLocation = Boolean(
       homeAddress &&
         typeof homeAddress === 'string' &&
@@ -409,35 +396,67 @@ app.post('/api/auth/student/register', async (req, res) => {
         Number(longitude) !== 0
     );
 
-    await db.insert(studentProfiles).values({
-      userId: newUser.id,
-      studentIdNumber: studentIdNumber.trim(),
-      gender: gender || 'female',
-      homeAddress: hasProvidedLocation ? homeAddress.trim() : '',
-      pickupArea: pickupArea && typeof pickupArea === 'string' ? pickupArea.trim() : '',
-      latitude: hasProvidedLocation ? Number(latitude) : 0,
-      longitude: hasProvidedLocation ? Number(longitude) : 0,
-      isLocationConfirmed: hasProvidedLocation,
-      defaultDestinationAddress: '',
-      defaultDestinationLat: 0,
-      defaultDestinationLng: 0,
-    });
+    const passwordHash = hashPassword(password);
+    const registrationRef = generateRegistrationRef();
+    const now = new Date();
 
+    // Supersede any earlier pending registration for this email + student role
+    await db
+      .update(pendingRegistrations)
+      .set({ status: 'superseded', updatedAt: now })
+      .where(
+        and(
+          sql`lower(trim(${pendingRegistrations.email})) = ${cleanEmail}`,
+          eq(pendingRegistrations.role, 'student'),
+          eq(pendingRegistrations.status, 'pending')
+        )
+      );
+
+    const [pending] = await db
+      .insert(pendingRegistrations)
+      .values({
+        registrationRef,
+        email: cleanEmail,
+        role: 'student',
+        fullName: fullName.trim(),
+        phone: phoneCheck.formatted,
+        passwordHash,
+        profilePayload: {
+          studentIdNumber: studentIdNumber.trim(),
+          gender: gender || 'female',
+          homeAddress: hasProvidedLocation ? homeAddress.trim() : '',
+          pickupArea: pickupArea && typeof pickupArea === 'string' ? pickupArea.trim() : '',
+          latitude: hasProvidedLocation ? Number(latitude) : 0,
+          longitude: hasProvidedLocation ? Number(longitude) : 0,
+          isLocationConfirmed: hasProvidedLocation,
+        },
+        status: 'pending',
+      })
+      .returning();
+
+    let issuedOtp: { otp: string; recordId: number; expiresAt: Date; cooldownSeconds: number };
     try {
-      const issued = await issueEmailOtp({
-        userId: newUser.id,
-        email: newUser.email,
+      issuedOtp = await issueEmailOtp({
+        pendingRegistrationId: pending.id,
+        registrationRef: pending.registrationRef,
+        email: cleanEmail,
         role: 'student',
       });
       await sendVerificationOtpEmail({
-        toEmail: newUser.email,
-        otp: issued.otp,
-        recipientName: newUser.fullName,
+        toEmail: cleanEmail,
+        otp: issuedOtp.otp,
+        recipientName: pending.fullName,
       });
     } catch (emailErr: any) {
-      // Roll back newly inserted unverified user so registration can be retried cleanly
-      await db.delete(users).where(eq(users.id, newUser.id));
+      // Remove failed pending registration (cascades its OTP) so user never lands on a broken verify screen
+      await db.delete(pendingRegistrations).where(eq(pendingRegistrations.id, pending.id));
       console.error('Failed to send student verification email:', emailErr);
+      if (emailErr instanceof OtpRateLimitError) {
+        return res.status(429).json({
+          error: emailErr.message,
+          retryAfterSeconds: emailErr.retryAfterSeconds,
+        });
+      }
       if (emailErr instanceof EmailConfigurationError) {
         return res.status(503).json({ error: emailErr.message });
       }
@@ -451,10 +470,11 @@ app.post('/api/auth/student/register', async (req, res) => {
 
     res.status(201).json({
       requiresEmailVerification: true,
-      email: newUser.email,
+      registrationRef: pending.registrationRef,
+      email: cleanEmail,
       role: 'student',
       expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
-      cooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+      cooldownSeconds: issuedOtp.cooldownSeconds,
       message:
         'We’ve sent a verification code to your email address. Please enter the 6-digit code to verify your account.',
     });
@@ -472,16 +492,32 @@ app.post('/api/auth/student/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
-    const foundUsers = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, email.toLowerCase().trim()));
+    const cleanEmail = normalizeEmail(email);
+    const user = await findUserByNormalizedEmail(cleanEmail);
 
-    if (foundUsers.length === 0) {
+    if (!user) {
+      const pending = await findActivePendingRegistrationByEmail(cleanEmail);
+      if (pending) {
+        if (pending.role !== 'student') {
+          return res
+            .status(403)
+            .json({ error: 'This account is not registered as a Student. Please use the Driver login.' });
+        }
+        const pendingPwMatch = verifyPassword(password, pending.passwordHash);
+        if (!pendingPwMatch) {
+          return res.status(401).json({ error: 'Invalid email or password.' });
+        }
+        return res.status(403).json({
+          error: 'Please verify your email address before signing in.',
+          requiresEmailVerification: true,
+          registrationRef: pending.registrationRef,
+          email: pending.email,
+          role: 'student',
+        });
+      }
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    const user = foundUsers[0];
     if (user.role !== 'student') {
       return res
         .status(403)
@@ -533,7 +569,7 @@ app.post('/api/auth/student/login', async (req, res) => {
   }
 });
 
-// Driver Sign-Up (preserves admin driver-approval check + sends real 6-digit email OTP)
+// Driver Sign-Up (preserves admin driver-approval check + persists pending_registration & sends 6-digit email OTP)
 app.post('/api/auth/driver/register', async (req, res) => {
   try {
     const {
@@ -554,7 +590,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = normalizeEmail(email);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
@@ -574,7 +610,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       .from(approvedDriverEmails)
       .where(
         and(
-          eq(approvedDriverEmails.email, cleanEmail),
+          sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`,
           eq(approvedDriverEmails.status, 'approved')
         )
       );
@@ -585,22 +621,31 @@ app.post('/api/auth/driver/register', async (req, res) => {
       });
     }
 
-    const existing = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, cleanEmail));
-
-    if (existing.length > 0) {
-      if (!existing[0].emailVerified && existing[0].role === 'driver') {
+    const existingUser = await findUserByNormalizedEmail(cleanEmail);
+    if (existingUser) {
+      if (!existingUser.emailVerified && existingUser.role === 'driver') {
         return res.status(409).json({
           error:
             'A driver account with this email is already registered and awaiting email verification. Please enter your verification code or request a new OTP.',
           requiresEmailVerification: true,
-          email: existing[0].email,
+          email: existingUser.email,
           role: 'driver',
         });
       }
       return res.status(400).json({ error: 'An account with this email already exists.' });
+    }
+
+    const cleanRegNumber =
+      typeof registrationNumber === 'string' ? registrationNumber.toUpperCase().trim() : '';
+    if (cleanRegNumber) {
+      const existingPlate = await db
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(eq(vehicles.registrationNumber, cleanRegNumber))
+        .limit(1);
+      if (existingPlate.length > 0) {
+        return res.status(400).json({ error: 'This vehicle registration number is already registered.' });
+      }
     }
 
     const emailStatus = getEmailProviderStatus();
@@ -610,76 +655,66 @@ app.post('/api/auth/driver/register', async (req, res) => {
       });
     }
 
-    const uid = `driver-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const passwordHash = hashPassword(password);
-
-    const [newUser] = await db
-      .insert(users)
-      .values({
-        uid,
-        email: cleanEmail,
-        fullName: fullName.trim(),
-        phone: phoneCheck.formatted,
-        role: 'driver',
-        passwordHash,
-        emailVerified: false,
-      })
-      .returning();
-
-    const [newDriverProfile] = await db
-      .insert(driverProfiles)
-      .values({
-        userId: newUser.id,
-        licenseNumber: licenseNumber.trim(),
-        phone: phoneCheck.formatted,
-        status: 'approved',
-        isAvailable: true,
-      })
-      .returning();
-
-    const cleanRegNumber =
-      typeof registrationNumber === 'string' ? registrationNumber.toUpperCase().trim() : '';
+    const registrationRef = generateRegistrationRef();
+    const now = new Date();
     const cleanModel = typeof vehicleModel === 'string' ? vehicleModel.trim() : '';
     const cleanColor = typeof vehicleColor === 'string' ? vehicleColor.trim() : '';
     const cleanCapacity = Number(vehicleCapacity);
 
-    if (cleanRegNumber) {
-      await db.insert(vehicles).values({
-        driverId: newDriverProfile.id,
-        registrationNumber: cleanRegNumber,
-        model: cleanModel,
-        color: cleanColor,
-        capacity: !isNaN(cleanCapacity) && cleanCapacity > 0 ? cleanCapacity : 14,
-      });
-    }
+    await db
+      .update(pendingRegistrations)
+      .set({ status: 'superseded', updatedAt: now })
+      .where(
+        and(
+          sql`lower(trim(${pendingRegistrations.email})) = ${cleanEmail}`,
+          eq(pendingRegistrations.role, 'driver'),
+          eq(pendingRegistrations.status, 'pending')
+        )
+      );
 
-    // Initialize driver location record without fake coordinates until driver shares live GPS
-    await db.insert(driverLocations).values({
-      driverId: newDriverProfile.id,
-      latitude: 0,
-      longitude: 0,
-      heading: 0,
-      speed: 0,
-      isSharing: false,
-      lastAddress: '',
-    });
+    const [pending] = await db
+      .insert(pendingRegistrations)
+      .values({
+        registrationRef,
+        email: cleanEmail,
+        role: 'driver',
+        fullName: fullName.trim(),
+        phone: phoneCheck.formatted,
+        passwordHash,
+        profilePayload: {
+          licenseNumber: licenseNumber.trim(),
+          vehicleModel: cleanModel,
+          registrationNumber: cleanRegNumber,
+          vehicleColor: cleanColor,
+          vehicleCapacity: !isNaN(cleanCapacity) && cleanCapacity > 0 ? cleanCapacity : 14,
+        },
+        status: 'pending',
+      })
+      .returning();
 
+    let issuedOtp: { otp: string; recordId: number; expiresAt: Date; cooldownSeconds: number };
     try {
-      const issued = await issueEmailOtp({
-        userId: newUser.id,
-        email: newUser.email,
+      issuedOtp = await issueEmailOtp({
+        pendingRegistrationId: pending.id,
+        registrationRef: pending.registrationRef,
+        email: cleanEmail,
         role: 'driver',
       });
       await sendVerificationOtpEmail({
-        toEmail: newUser.email,
-        otp: issued.otp,
-        recipientName: newUser.fullName,
+        toEmail: cleanEmail,
+        otp: issuedOtp.otp,
+        recipientName: pending.fullName,
       });
     } catch (emailErr: any) {
-      // Roll back newly inserted unverified driver account & any vehicle row on delivery failure
-      await db.delete(vehicles).where(eq(vehicles.driverId, newDriverProfile.id));
-      await db.delete(users).where(eq(users.id, newUser.id));
+      await db.delete(pendingRegistrations).where(eq(pendingRegistrations.id, pending.id));
       console.error('Failed to send driver verification email:', emailErr);
+      if (emailErr instanceof OtpRateLimitError) {
+        return res.status(429).json({
+          error: emailErr.message,
+          retryAfterSeconds: emailErr.retryAfterSeconds,
+        });
+      }
       if (emailErr instanceof EmailConfigurationError) {
         return res.status(503).json({ error: emailErr.message });
       }
@@ -693,10 +728,11 @@ app.post('/api/auth/driver/register', async (req, res) => {
 
     res.status(201).json({
       requiresEmailVerification: true,
-      email: newUser.email,
+      registrationRef: pending.registrationRef,
+      email: cleanEmail,
       role: 'driver',
       expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
-      cooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+      cooldownSeconds: issuedOtp.cooldownSeconds,
       message:
         'We’ve sent a verification code to your email address. Please enter the 6-digit code to verify your account.',
     });
@@ -714,16 +750,32 @@ app.post('/api/auth/driver/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
-    const foundUsers = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, email.toLowerCase().trim()));
+    const cleanEmail = normalizeEmail(email);
+    const user = await findUserByNormalizedEmail(cleanEmail);
 
-    if (foundUsers.length === 0) {
+    if (!user) {
+      const pending = await findActivePendingRegistrationByEmail(cleanEmail);
+      if (pending) {
+        if (pending.role !== 'driver') {
+          return res
+            .status(403)
+            .json({ error: 'This account is not registered as a Driver. Please use the Student login.' });
+        }
+        const pendingPwMatch = verifyPassword(password, pending.passwordHash);
+        if (!pendingPwMatch) {
+          return res.status(401).json({ error: 'Invalid driver email or password.' });
+        }
+        return res.status(403).json({
+          error: 'Please verify your email address before signing in.',
+          requiresEmailVerification: true,
+          registrationRef: pending.registrationRef,
+          email: pending.email,
+          role: 'driver',
+        });
+      }
       return res.status(401).json({ error: 'Invalid driver email or password.' });
     }
 
-    const user = foundUsers[0];
     if (user.role !== 'driver') {
       return res
         .status(403)
@@ -766,7 +818,7 @@ app.post('/api/auth/driver/login', async (req, res) => {
     const whitelistRows = await db
       .select()
       .from(approvedDriverEmails)
-      .where(eq(approvedDriverEmails.email, user.email));
+      .where(sql`lower(trim(${approvedDriverEmails.email})) = ${normalizeEmail(user.email)}`);
     if (whitelistRows.length > 0 && whitelistRows[0].status === 'revoked') {
       return res.status(403).json({
         error: 'Your driver authorization has been revoked by the administrator.',
@@ -806,21 +858,47 @@ app.post('/api/auth/driver/login', async (req, res) => {
   }
 });
 
-// Verify 6-Digit Email OTP (Student & Driver; preserves driver approval status untouched)
+// Restore Pending Registration State Across Browser Refresh (no secrets exposed)
+app.get('/api/auth/pending-registration', async (req, res) => {
+  try {
+    const ref = typeof req.query.ref === 'string' ? req.query.ref.trim() : undefined;
+    const email = typeof req.query.email === 'string' ? req.query.email.trim() : undefined;
+    const rawRole = typeof req.query.role === 'string' ? req.query.role.trim() : undefined;
+    const role = rawRole === 'student' || rawRole === 'driver' ? rawRole : undefined;
+
+    if (!ref && !email) {
+      return res.status(400).json({ error: 'Registration reference or email is required.' });
+    }
+
+    const status = await getPendingRegistrationStatus({ ref, email, role });
+    if (!status.found) {
+      return res.status(404).json({ found: false, error: 'No pending account found for this email address.' });
+    }
+
+    res.json(status);
+  } catch (err: any) {
+    console.error('Pending registration status lookup error:', err);
+    res.status(500).json({ error: 'Unable to check pending registration status.' });
+  }
+});
+
+// Verify 6-Digit Email OTP (Student & Driver; completes pending registration & preserves driver approval status)
 app.post('/api/auth/verify-otp', async (req, res) => {
   try {
-    const { email, otp, role } = req.body as {
+    const { registrationRef, email, otp, role } = req.body as {
+      registrationRef?: string;
       email?: string;
       otp?: string;
       role?: 'student' | 'driver';
     };
 
-    if (!email || !otp) {
+    if ((!registrationRef && !email) || !otp) {
       return res.status(400).json({ error: 'Email address and 6-digit verification code are required.' });
     }
 
     const normalizedRole = role === 'student' || role === 'driver' ? role : undefined;
     const verified = await verifyUserEmailOtp({
+      registrationRef,
       email,
       otp,
       role: normalizedRole,
@@ -828,17 +906,22 @@ app.post('/api/auth/verify-otp', async (req, res) => {
 
     let requiresAdminApproval = false;
     if (verified.role === 'driver') {
-      const dRows = await db
-        .select()
-        .from(driverProfiles)
-        .where(eq(driverProfiles.userId, verified.userId));
+      const driverStatus =
+        verified.driverStatus ??
+        (
+          await db
+            .select()
+            .from(driverProfiles)
+            .where(eq(driverProfiles.userId, verified.userId))
+        )[0]?.status;
+
       const whitelist = await db
         .select()
         .from(approvedDriverEmails)
-        .where(eq(approvedDriverEmails.email, verified.email));
+        .where(sql`lower(trim(${approvedDriverEmails.email})) = ${normalizeEmail(verified.email)}`);
 
       const isDriverApproved =
-        dRows[0]?.status === 'approved' &&
+        driverStatus === 'approved' &&
         (whitelist.length === 0 || whitelist[0].status === 'approved');
       requiresAdminApproval = !isDriverApproved;
     }
@@ -846,6 +929,7 @@ app.post('/api/auth/verify-otp', async (req, res) => {
     res.json({
       success: true,
       verified: true,
+      registrationRef: verified.registrationRef,
       email: verified.email,
       role: verified.role,
       requiresAdminApproval,
@@ -867,37 +951,93 @@ app.post('/api/auth/verify-otp', async (req, res) => {
   }
 });
 
-// Resend 6-Digit Email OTP (30-second cooldown, rate-limited, invalidates previous OTP)
+// Resend 6-Digit Email OTP (works seamlessly via registrationRef OR normalized email across pending_registrations & legacy users)
 app.post('/api/auth/resend-otp', async (req, res) => {
   try {
-    const { email, role } = req.body as { email?: string; role?: 'student' | 'driver' };
+    const { registrationRef, email, role } = req.body as {
+      registrationRef?: string;
+      email?: string;
+      role?: 'student' | 'driver';
+    };
 
-    if (!email || !email.trim()) {
+    const cleanEmail = email ? normalizeEmail(email) : '';
+    const normalizedRole = role === 'student' || role === 'driver' ? role : undefined;
+
+    if (!registrationRef && !cleanEmail) {
       return res.status(400).json({ error: 'Email address is required.' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
-    const foundUsers = await db.select().from(users).where(eq(users.email, cleanEmail));
-    if (foundUsers.length === 0) {
+    // 1. Resolve active pending_registrations row first
+    let pending = registrationRef ? await findPendingRegistrationByRef(registrationRef) : null;
+    if (pending && cleanEmail && normalizeEmail(pending.email) !== cleanEmail) {
+      pending = null;
+    }
+    if (pending && pending.status === 'superseded') {
+      const replacement = await findActivePendingRegistrationByEmail(
+        pending.email,
+        normalizedRole || (pending.role === 'driver' ? 'driver' : 'student')
+      );
+      pending = replacement || pending;
+    }
+    if (!pending && cleanEmail) {
+      pending = await findActivePendingRegistrationByEmail(cleanEmail, normalizedRole);
+    }
+
+    let targetEmail = '';
+    let targetName = '';
+    let targetRole: 'student' | 'driver' | null = null;
+    let pendingRegistrationId: number | null = null;
+    let targetRef: string | null = null;
+    let legacyUserId: number | null = null;
+
+    if (pending) {
+      if (normalizedRole && pending.role !== normalizedRole) {
+        return res.status(403).json({
+          error: `This email belongs to a ${pending.role} account. Please switch to the ${pending.role} portal.`,
+        });
+      }
+      if (pending.status === 'verified') {
+        return res.status(400).json({
+          error: 'This email address is already verified. Please sign in.',
+          alreadyVerified: true,
+        });
+      }
+      if (pending.status === 'pending') {
+        targetEmail = normalizeEmail(pending.email);
+        targetName = pending.fullName;
+        targetRole = pending.role === 'driver' ? 'driver' : 'student';
+        pendingRegistrationId = pending.id;
+        targetRef = pending.registrationRef;
+      }
+    }
+
+    // 2. Fallback to legacy users table if no active pending_registrations row
+    if (!targetEmail && cleanEmail) {
+      const user = await findUserByNormalizedEmail(cleanEmail);
+      if (user) {
+        if (normalizedRole && user.role !== normalizedRole) {
+          return res.status(403).json({
+            error: `This email belongs to a ${user.role} account. Please switch to the ${user.role} portal.`,
+          });
+        }
+        if (user.emailVerified) {
+          return res.status(400).json({
+            error: 'This email address is already verified. Please sign in.',
+            alreadyVerified: true,
+          });
+        }
+        if (user.role !== 'student' && user.role !== 'driver') {
+          return res.status(400).json({ error: 'Unsupported account role for OTP verification.' });
+        }
+        targetEmail = normalizeEmail(user.email);
+        targetName = user.fullName;
+        targetRole = user.role;
+        legacyUserId = user.id;
+      }
+    }
+
+    if (!targetEmail || !targetRole) {
       return res.status(404).json({ error: 'No pending account found for this email address.' });
-    }
-
-    const user = foundUsers[0];
-    if (role && user.role !== role) {
-      return res.status(403).json({
-        error: `This email belongs to a ${user.role} account. Please switch to the ${user.role} portal.`,
-      });
-    }
-
-    if (user.emailVerified) {
-      return res.status(400).json({
-        error: 'This email address is already verified. Please sign in.',
-        alreadyVerified: true,
-      });
-    }
-
-    if (user.role !== 'student' && user.role !== 'driver') {
-      return res.status(400).json({ error: 'Unsupported account role for OTP verification.' });
     }
 
     const emailStatus = getEmailProviderStatus();
@@ -908,17 +1048,19 @@ app.post('/api/auth/resend-otp', async (req, res) => {
     }
 
     const issued = await issueEmailOtp({
-      userId: user.id,
-      email: user.email,
-      role: user.role,
+      pendingRegistrationId,
+      registrationRef: targetRef,
+      userId: legacyUserId,
+      email: targetEmail,
+      role: targetRole,
       enforceCooldown: true,
     });
 
     try {
       await sendVerificationOtpEmail({
-        toEmail: user.email,
+        toEmail: targetEmail,
         otp: issued.otp,
-        recipientName: user.fullName,
+        recipientName: targetName,
       });
     } catch (emailErr: any) {
       await invalidateOtpRecord(issued.recordId);
@@ -934,8 +1076,9 @@ app.post('/api/auth/resend-otp', async (req, res) => {
 
     res.json({
       success: true,
-      email: user.email,
-      role: user.role,
+      registrationRef: targetRef,
+      email: targetEmail,
+      role: targetRole,
       expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
       cooldownSeconds: issued.cooldownSeconds,
       message: 'A new 6-digit verification code has been sent to your email address.',

@@ -122,3 +122,14 @@ export function formatPakistaniPhoneInput(val: string): string {
 
   return `+92 ${digits.slice(0, 3)} ${digits.slice(3)}`;
 }
+
+/**
+ * Converts a valid Pakistani mobile number into canonical E.164 format (+923XXXXXXXXX)
+ * for SMS gateway delivery and exact phone binding.
+ */
+export function toPakistaniE164(phone: string): string | null {
+  const result = validatePakistaniPhone(phone);
+  if (!result.isValid) return null;
+  return result.formatted.replace(/\s+/g, '');
+}
+

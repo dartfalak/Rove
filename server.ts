@@ -12,7 +12,6 @@ import {
   driverAssignments,
   driverLocations,
   driverProfiles,
-  pendingRegistrations,
   studentProfiles,
   trips,
   users,
@@ -51,26 +50,20 @@ import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from './src/utils/p
 import { validatePakistaniPhone } from './src/utils/phoneValidation.ts';
 import { calculatePickupTimeOneHourBefore } from './src/utils/rideScheduleHelper.ts';
 import {
-  EmailConfigurationError,
-  EmailDeliveryError,
-  getEmailProviderStatus,
-  sendVerificationOtpEmail,
-} from './src/server/emailService.ts';
+  getSmsProviderStatus,
+  sendVerificationOtpSms,
+  SmsConfigurationError,
+  SmsDeliveryError,
+} from './src/server/smsService.ts';
 import {
-  findActivePendingRegistrationByEmail,
-  findPendingRegistrationByRef,
-  findUserByNormalizedEmail,
-  generateRegistrationRef,
-  getPendingRegistrationStatus,
-  invalidateOtpRecord,
-  issueEmailOtp,
-  normalizeEmail,
-  OTP_RESEND_COOLDOWN_MS,
-  OTP_TTL_MS,
-  OtpRateLimitError,
-  OtpValidationError,
-  verifyUserEmailOtp,
-} from './src/server/otpService.ts';
+  consumePhoneVerificationToken,
+  issueSmsOtp,
+  linkUserToSmsOtpRecord,
+  removeFailedSmsOtpRecord,
+  SmsOtpRateLimitError,
+  SmsOtpValidationError,
+  verifySmsOtp,
+} from './src/server/smsOtpService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -328,7 +321,131 @@ app.post('/api/auth/logout', authenticateUser, async (req: AuthRequest, res) => 
   }
 });
 
-// Student Sign-Up (persists pending_registration + issues linked 6-digit email OTP)
+// Send SMS 6-Digit OTP to Pakistani mobile number (+92) for Student or Driver registration
+app.post('/api/auth/sms/send-otp', async (req, res) => {
+  try {
+    const { phone, role } = req.body as {
+      phone?: string;
+      role?: 'student' | 'driver';
+    };
+
+    if (role !== 'student' && role !== 'driver') {
+      return res.status(400).json({ error: 'Account role must be student or driver.' });
+    }
+
+    if (!phone || !phone.trim()) {
+      return res.status(400).json({ error: 'Pakistani mobile number (+92 3XX XXXXXXX) is required.' });
+    }
+
+    const phoneCheck = validatePakistaniPhone(phone);
+    if (!phoneCheck.isValid) {
+      return res.status(400).json({
+        error: phoneCheck.error || 'Please enter a valid Pakistani mobile number in +92 3XX XXXXXXX format.',
+      });
+    }
+
+    const smsStatus = getSmsProviderStatus();
+    if (!smsStatus.configured) {
+      return res.status(503).json({
+        error: `SMS verification service is not configured. Missing server variables: ${smsStatus.missingVars.join(', ')}.`,
+      });
+    }
+
+    const issued = await issueSmsOtp({
+      phone: phoneCheck.formatted,
+      role,
+    });
+
+    try {
+      await sendVerificationOtpSms({
+        toPhoneE164: issued.phoneE164,
+        otp: issued.otp,
+      });
+    } catch (smsErr: any) {
+      await removeFailedSmsOtpRecord(issued.recordId);
+      if (smsErr instanceof SmsConfigurationError) {
+        return res.status(503).json({ error: smsErr.message });
+      }
+      if (smsErr instanceof SmsDeliveryError) {
+        return res.status(502).json({ error: smsErr.message });
+      }
+      return res.status(502).json({
+        error: 'Unable to send verification SMS right now. Please check the phone number and try again.',
+      });
+    }
+
+    res.json({
+      success: true,
+      phone: issued.formattedPhone,
+      role,
+      expiresInSeconds: issued.expiresInSeconds,
+      cooldownSeconds: issued.cooldownSeconds,
+      message: `We’ve sent a 6-digit verification code via SMS to ${issued.formattedPhone}.`,
+    });
+  } catch (err: any) {
+    if (err instanceof SmsOtpRateLimitError) {
+      return res.status(429).json({
+        error: err.message,
+        retryAfterSeconds: err.retryAfterSeconds,
+      });
+    }
+    if (err instanceof SmsOtpValidationError) {
+      return res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code,
+      });
+    }
+    console.error('Send SMS OTP error:', err);
+    res.status(500).json({ error: 'Failed to send SMS verification code.' });
+  }
+});
+
+// Verify 6-Digit SMS OTP and return single-use phone verification proof token bound to phone + role
+app.post('/api/auth/sms/verify-otp', async (req, res) => {
+  try {
+    const { phone, otp, role } = req.body as {
+      phone?: string;
+      otp?: string;
+      role?: 'student' | 'driver';
+    };
+
+    if (role !== 'student' && role !== 'driver') {
+      return res.status(400).json({ error: 'Account role must be student or driver.' });
+    }
+
+    if (!phone || !otp) {
+      return res.status(400).json({ error: 'Phone number and 6-digit SMS verification code are required.' });
+    }
+
+    const result = await verifySmsOtp({
+      phone,
+      otp,
+      role,
+    });
+
+    res.json({
+      success: true,
+      verified: true,
+      phone: result.phone,
+      role: result.role,
+      verificationToken: result.verificationToken,
+      tokenExpiresInSeconds: result.tokenExpiresInSeconds,
+      message: 'Phone number verified successfully via SMS!',
+    });
+  } catch (err: any) {
+    if (err instanceof SmsOtpValidationError) {
+      return res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code,
+        remainingAttempts: err.remainingAttempts,
+      });
+    }
+    console.error('Verify SMS OTP error:', err);
+    res.status(500).json({ error: 'Unable to verify SMS code right now. Please try again.' });
+  }
+});
+
+// Student Sign-Up (requires server-verified SMS OTP proof bound to exact phone number)
 app.post('/api/auth/student/register', async (req, res) => {
   try {
     const {
@@ -336,6 +453,7 @@ app.post('/api/auth/student/register', async (req, res) => {
       email,
       password,
       phone,
+      phoneVerificationToken,
       studentIdNumber,
       gender,
       homeAddress,
@@ -350,7 +468,7 @@ app.post('/api/auth/student/register', async (req, res) => {
         .json({ error: 'Full name, email, password, Student ID, and phone number are required.' });
     }
 
-    const cleanEmail = normalizeEmail(email);
+    const cleanEmail = email.toLowerCase().trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
@@ -364,26 +482,20 @@ app.post('/api/auth/student/register', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
-    // Check if verified/legacy user already exists
-    const existingUser = await findUserByNormalizedEmail(cleanEmail);
-    if (existingUser) {
-      if (!existingUser.emailVerified && existingUser.role === 'student') {
-        return res.status(409).json({
-          error:
-            'An account with this email is already registered and awaiting email verification. Please enter your verification code or request a new OTP.',
-          requiresEmailVerification: true,
-          email: existingUser.email,
-          role: 'student',
-        });
-      }
-      return res.status(400).json({ error: 'An account with this email already exists.' });
+    if (!phoneVerificationToken || typeof phoneVerificationToken !== 'string') {
+      return res.status(403).json({
+        error: 'Please verify your phone number via SMS OTP before completing registration.',
+      });
     }
 
-    const emailStatus = getEmailProviderStatus();
-    if (!emailStatus.configured) {
-      return res.status(503).json({
-        error: `Email verification service is not configured. Please set ${emailStatus.missingVars.join(', ')} (or RESEND_API_KEY) on the server.`,
-      });
+    const existingUsers = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+      .limit(1);
+
+    if (existingUsers.length > 0) {
+      return res.status(400).json({ error: 'An account with this email already exists.' });
     }
 
     const hasProvidedLocation = Boolean(
@@ -397,31 +509,47 @@ app.post('/api/auth/student/register', async (req, res) => {
     );
 
     const passwordHash = hashPassword(password);
-    const registrationRef = generateRegistrationRef();
+    const uid = `student-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const now = new Date();
 
-    // Supersede any earlier pending registration for this email + student role
-    await db
-      .update(pendingRegistrations)
-      .set({ status: 'superseded', updatedAt: now })
-      .where(
-        and(
-          sql`lower(trim(${pendingRegistrations.email})) = ${cleanEmail}`,
-          eq(pendingRegistrations.role, 'student'),
-          eq(pendingRegistrations.status, 'pending')
-        )
-      );
-
-    const [pending] = await db
-      .insert(pendingRegistrations)
-      .values({
-        registrationRef,
-        email: cleanEmail,
-        role: 'student',
-        fullName: fullName.trim(),
+    const created = await db.transaction(async (tx) => {
+      const consumedProof = await consumePhoneVerificationToken({
         phone: phoneCheck.formatted,
-        passwordHash,
-        profilePayload: {
+        role: 'student',
+        verificationToken: phoneVerificationToken,
+        tx,
+      });
+
+      const duplicateCheck = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+        .limit(1);
+      if (duplicateCheck.length > 0) {
+        throw Object.assign(new Error('An account with this email already exists.'), {
+          statusCode: 400,
+        });
+      }
+
+      const [newUser] = await tx
+        .insert(users)
+        .values({
+          uid,
+          email: cleanEmail,
+          fullName: fullName.trim(),
+          phone: consumedProof.phone,
+          role: 'student',
+          passwordHash,
+          emailVerified: false,
+          phoneVerified: true,
+          phoneVerifiedAt: now,
+        })
+        .returning();
+
+      const [newProfile] = await tx
+        .insert(studentProfiles)
+        .values({
+          userId: newUser.id,
           studentIdNumber: studentIdNumber.trim(),
           gender: gender || 'female',
           homeAddress: hasProvidedLocation ? homeAddress.trim() : '',
@@ -429,62 +557,51 @@ app.post('/api/auth/student/register', async (req, res) => {
           latitude: hasProvidedLocation ? Number(latitude) : 0,
           longitude: hasProvidedLocation ? Number(longitude) : 0,
           isLocationConfirmed: hasProvidedLocation,
-        },
-        status: 'pending',
-      })
-      .returning();
+          defaultDestinationAddress: '',
+          defaultDestinationLat: 0,
+          defaultDestinationLng: 0,
+        })
+        .returning();
 
-    let issuedOtp: { otp: string; recordId: number; expiresAt: Date; cooldownSeconds: number };
-    try {
-      issuedOtp = await issueEmailOtp({
-        pendingRegistrationId: pending.id,
-        registrationRef: pending.registrationRef,
-        email: cleanEmail,
-        role: 'student',
-      });
-      await sendVerificationOtpEmail({
-        toEmail: cleanEmail,
-        otp: issuedOtp.otp,
-        recipientName: pending.fullName,
-      });
-    } catch (emailErr: any) {
-      // Remove failed pending registration (cascades its OTP) so user never lands on a broken verify screen
-      await db.delete(pendingRegistrations).where(eq(pendingRegistrations.id, pending.id));
-      console.error('Failed to send student verification email:', emailErr);
-      if (emailErr instanceof OtpRateLimitError) {
-        return res.status(429).json({
-          error: emailErr.message,
-          retryAfterSeconds: emailErr.retryAfterSeconds,
-        });
-      }
-      if (emailErr instanceof EmailConfigurationError) {
-        return res.status(503).json({ error: emailErr.message });
-      }
-      if (emailErr instanceof EmailDeliveryError) {
-        return res.status(502).json({ error: emailErr.message });
-      }
-      return res.status(502).json({
-        error: 'Unable to send verification email right now. Please verify your email address and try again.',
-      });
-    }
+      await linkUserToSmsOtpRecord(consumedProof.otpRecordId, newUser.id, tx);
+
+      return { user: newUser, profile: newProfile };
+    });
+
+    const token = createToken({
+      id: created.user.id,
+      uid: created.user.uid,
+      email: created.user.email,
+      role: created.user.role,
+    });
 
     res.status(201).json({
-      requiresEmailVerification: true,
-      registrationRef: pending.registrationRef,
-      email: cleanEmail,
-      role: 'student',
-      expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
-      cooldownSeconds: issuedOtp.cooldownSeconds,
-      message:
-        'We’ve sent a verification code to your email address. Please enter the 6-digit code to verify your account.',
+      success: true,
+      message: 'Student account created and phone verified via SMS!',
+      token,
+      user: {
+        id: created.user.id,
+        uid: created.user.uid,
+        email: created.user.email,
+        fullName: created.user.fullName,
+        phone: created.user.phone,
+        role: created.user.role,
+      },
+      profile: created.profile,
     });
   } catch (err: any) {
+    if (err instanceof SmsOtpValidationError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
+    if (err?.statusCode === 400) {
+      return res.status(400).json({ error: err.message });
+    }
     console.error('Student registration error:', err);
     res.status(500).json({ error: 'Registration failed. Please check inputs and try again.' });
   }
 });
 
-// Student Login (enforces email verification before issuing access token)
+// Student Login
 app.post('/api/auth/student/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -492,32 +609,18 @@ app.post('/api/auth/student/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
-    const cleanEmail = normalizeEmail(email);
-    const user = await findUserByNormalizedEmail(cleanEmail);
+    const cleanEmail = email.toLowerCase().trim();
+    const foundUsers = await db
+      .select()
+      .from(users)
+      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+      .limit(1);
 
-    if (!user) {
-      const pending = await findActivePendingRegistrationByEmail(cleanEmail);
-      if (pending) {
-        if (pending.role !== 'student') {
-          return res
-            .status(403)
-            .json({ error: 'This account is not registered as a Student. Please use the Driver login.' });
-        }
-        const pendingPwMatch = verifyPassword(password, pending.passwordHash);
-        if (!pendingPwMatch) {
-          return res.status(401).json({ error: 'Invalid email or password.' });
-        }
-        return res.status(403).json({
-          error: 'Please verify your email address before signing in.',
-          requiresEmailVerification: true,
-          registrationRef: pending.registrationRef,
-          email: pending.email,
-          role: 'student',
-        });
-      }
+    if (foundUsers.length === 0) {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
+    const user = foundUsers[0];
     if (user.role !== 'student') {
       return res
         .status(403)
@@ -529,12 +632,9 @@ app.post('/api/auth/student/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    if (!user.emailVerified) {
+    if (!user.phoneVerified) {
       return res.status(403).json({
-        error: 'Please verify your email address before signing in.',
-        requiresEmailVerification: true,
-        email: user.email,
-        role: 'student',
+        error: 'Please verify your phone number via SMS OTP before signing in.',
       });
     }
 
@@ -569,7 +669,7 @@ app.post('/api/auth/student/login', async (req, res) => {
   }
 });
 
-// Driver Sign-Up (preserves admin driver-approval check + persists pending_registration & sends 6-digit email OTP)
+// Driver Sign-Up (enforces admin approval check AND server-verified SMS OTP proof; never auto-approves unapproved drivers)
 app.post('/api/auth/driver/register', async (req, res) => {
   try {
     const {
@@ -577,6 +677,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       email,
       password,
       phone,
+      phoneVerificationToken,
       licenseNumber,
       vehicleModel,
       registrationNumber,
@@ -590,7 +691,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       });
     }
 
-    const cleanEmail = normalizeEmail(email);
+    const cleanEmail = email.toLowerCase().trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
@@ -604,7 +705,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
-    // Check if driver email is authorized by Rove transport administration
+    // Check if driver email is authorized by Rove transport administration (SMS OTP never bypasses this)
     const approvalCheck = await db
       .select()
       .from(approvedDriverEmails)
@@ -613,7 +714,8 @@ app.post('/api/auth/driver/register', async (req, res) => {
           sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`,
           eq(approvedDriverEmails.status, 'approved')
         )
-      );
+      )
+      .limit(1);
 
     if (approvalCheck.length === 0) {
       return res.status(403).json({
@@ -621,17 +723,19 @@ app.post('/api/auth/driver/register', async (req, res) => {
       });
     }
 
-    const existingUser = await findUserByNormalizedEmail(cleanEmail);
-    if (existingUser) {
-      if (!existingUser.emailVerified && existingUser.role === 'driver') {
-        return res.status(409).json({
-          error:
-            'A driver account with this email is already registered and awaiting email verification. Please enter your verification code or request a new OTP.',
-          requiresEmailVerification: true,
-          email: existingUser.email,
-          role: 'driver',
-        });
-      }
+    if (!phoneVerificationToken || typeof phoneVerificationToken !== 'string') {
+      return res.status(403).json({
+        error: 'Please verify your phone number via SMS OTP before completing driver registration.',
+      });
+    }
+
+    const existingUsers = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+      .limit(1);
+
+    if (existingUsers.length > 0) {
       return res.status(400).json({ error: 'An account with this email already exists.' });
     }
 
@@ -648,101 +752,147 @@ app.post('/api/auth/driver/register', async (req, res) => {
       }
     }
 
-    const emailStatus = getEmailProviderStatus();
-    if (!emailStatus.configured) {
-      return res.status(503).json({
-        error: `Email verification service is not configured. Please set ${emailStatus.missingVars.join(', ')} (or RESEND_API_KEY) on the server.`,
-      });
-    }
-
     const passwordHash = hashPassword(password);
-    const registrationRef = generateRegistrationRef();
+    const uid = `driver-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const now = new Date();
     const cleanModel = typeof vehicleModel === 'string' ? vehicleModel.trim() : '';
     const cleanColor = typeof vehicleColor === 'string' ? vehicleColor.trim() : '';
     const cleanCapacity = Number(vehicleCapacity);
 
-    await db
-      .update(pendingRegistrations)
-      .set({ status: 'superseded', updatedAt: now })
-      .where(
-        and(
-          sql`lower(trim(${pendingRegistrations.email})) = ${cleanEmail}`,
-          eq(pendingRegistrations.role, 'driver'),
-          eq(pendingRegistrations.status, 'pending')
-        )
-      );
-
-    const [pending] = await db
-      .insert(pendingRegistrations)
-      .values({
-        registrationRef,
-        email: cleanEmail,
-        role: 'driver',
-        fullName: fullName.trim(),
+    const created = await db.transaction(async (tx) => {
+      const consumedProof = await consumePhoneVerificationToken({
         phone: phoneCheck.formatted,
-        passwordHash,
-        profilePayload: {
-          licenseNumber: licenseNumber.trim(),
-          vehicleModel: cleanModel,
-          registrationNumber: cleanRegNumber,
-          vehicleColor: cleanColor,
-          vehicleCapacity: !isNaN(cleanCapacity) && cleanCapacity > 0 ? cleanCapacity : 14,
-        },
-        status: 'pending',
-      })
-      .returning();
-
-    let issuedOtp: { otp: string; recordId: number; expiresAt: Date; cooldownSeconds: number };
-    try {
-      issuedOtp = await issueEmailOtp({
-        pendingRegistrationId: pending.id,
-        registrationRef: pending.registrationRef,
-        email: cleanEmail,
         role: 'driver',
+        verificationToken: phoneVerificationToken,
+        tx,
       });
-      await sendVerificationOtpEmail({
-        toEmail: cleanEmail,
-        otp: issuedOtp.otp,
-        recipientName: pending.fullName,
-      });
-    } catch (emailErr: any) {
-      await db.delete(pendingRegistrations).where(eq(pendingRegistrations.id, pending.id));
-      console.error('Failed to send driver verification email:', emailErr);
-      if (emailErr instanceof OtpRateLimitError) {
-        return res.status(429).json({
-          error: emailErr.message,
-          retryAfterSeconds: emailErr.retryAfterSeconds,
+
+      const duplicateCheck = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+        .limit(1);
+      if (duplicateCheck.length > 0) {
+        throw Object.assign(new Error('An account with this email already exists.'), {
+          statusCode: 400,
         });
       }
-      if (emailErr instanceof EmailConfigurationError) {
-        return res.status(503).json({ error: emailErr.message });
+
+      // Re-verify whitelist inside transaction so SMS OTP can never grant access if approval was revoked
+      const whitelist = await tx
+        .select()
+        .from(approvedDriverEmails)
+        .where(sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`)
+        .limit(1);
+      const isAdminApproved = whitelist[0]?.status === 'approved';
+      const driverStatus = isAdminApproved ? 'approved' : 'pending_approval';
+
+      const [newUser] = await tx
+        .insert(users)
+        .values({
+          uid,
+          email: cleanEmail,
+          fullName: fullName.trim(),
+          phone: consumedProof.phone,
+          role: 'driver',
+          passwordHash,
+          emailVerified: false,
+          phoneVerified: true,
+          phoneVerifiedAt: now,
+        })
+        .returning();
+
+      const [newDriverProfile] = await tx
+        .insert(driverProfiles)
+        .values({
+          userId: newUser.id,
+          licenseNumber: licenseNumber.trim(),
+          phone: consumedProof.phone,
+          status: driverStatus,
+          isAvailable: isAdminApproved,
+        })
+        .returning();
+
+      let vehicleRow: typeof vehicles.$inferSelect | null = null;
+      if (cleanRegNumber) {
+        const [v] = await tx
+          .insert(vehicles)
+          .values({
+            driverId: newDriverProfile.id,
+            registrationNumber: cleanRegNumber,
+            model: cleanModel,
+            color: cleanColor,
+            capacity: !isNaN(cleanCapacity) && cleanCapacity > 0 ? cleanCapacity : 14,
+          })
+          .returning();
+        vehicleRow = v;
       }
-      if (emailErr instanceof EmailDeliveryError) {
-        return res.status(502).json({ error: emailErr.message });
-      }
-      return res.status(502).json({
-        error: 'Unable to send verification email right now. Please verify your email address and try again.',
+
+      await tx.insert(driverLocations).values({
+        driverId: newDriverProfile.id,
+        latitude: 0,
+        longitude: 0,
+        heading: 0,
+        speed: 0,
+        isSharing: false,
+        lastAddress: '',
+      });
+
+      await linkUserToSmsOtpRecord(consumedProof.otpRecordId, newUser.id, tx);
+
+      return {
+        user: newUser,
+        profile: newDriverProfile,
+        vehicle: vehicleRow,
+        isAdminApproved,
+      };
+    });
+
+    if (!created.isAdminApproved) {
+      return res.status(201).json({
+        success: true,
+        requiresAdminApproval: true,
+        message:
+          'Driver registration completed and phone verified! Your account is pending administrator approval before you can sign in.',
       });
     }
 
+    const token = createToken({
+      id: created.user.id,
+      uid: created.user.uid,
+      email: created.user.email,
+      role: created.user.role,
+    });
+
     res.status(201).json({
-      requiresEmailVerification: true,
-      registrationRef: pending.registrationRef,
-      email: cleanEmail,
-      role: 'driver',
-      expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
-      cooldownSeconds: issuedOtp.cooldownSeconds,
-      message:
-        'We’ve sent a verification code to your email address. Please enter the 6-digit code to verify your account.',
+      success: true,
+      requiresAdminApproval: false,
+      message: 'Driver account created and phone verified via SMS!',
+      token,
+      user: {
+        id: created.user.id,
+        uid: created.user.uid,
+        email: created.user.email,
+        fullName: created.user.fullName,
+        phone: created.user.phone,
+        role: created.user.role,
+      },
+      profile: created.profile,
+      vehicle: created.vehicle,
     });
   } catch (err: any) {
+    if (err instanceof SmsOtpValidationError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
+    if (err?.statusCode === 400) {
+      return res.status(400).json({ error: err.message });
+    }
     console.error('Driver registration error:', err);
     res.status(500).json({ error: 'Driver registration failed. Check inputs.' });
   }
 });
 
-// Driver Login (enforces email verification AND existing admin approval checks)
+// Driver Login (enforces phone verification AND existing admin approval checks)
 app.post('/api/auth/driver/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -750,32 +900,18 @@ app.post('/api/auth/driver/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
-    const cleanEmail = normalizeEmail(email);
-    const user = await findUserByNormalizedEmail(cleanEmail);
+    const cleanEmail = email.toLowerCase().trim();
+    const foundUsers = await db
+      .select()
+      .from(users)
+      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+      .limit(1);
 
-    if (!user) {
-      const pending = await findActivePendingRegistrationByEmail(cleanEmail);
-      if (pending) {
-        if (pending.role !== 'driver') {
-          return res
-            .status(403)
-            .json({ error: 'This account is not registered as a Driver. Please use the Student login.' });
-        }
-        const pendingPwMatch = verifyPassword(password, pending.passwordHash);
-        if (!pendingPwMatch) {
-          return res.status(401).json({ error: 'Invalid driver email or password.' });
-        }
-        return res.status(403).json({
-          error: 'Please verify your email address before signing in.',
-          requiresEmailVerification: true,
-          registrationRef: pending.registrationRef,
-          email: pending.email,
-          role: 'driver',
-        });
-      }
+    if (foundUsers.length === 0) {
       return res.status(401).json({ error: 'Invalid driver email or password.' });
     }
 
+    const user = foundUsers[0];
     if (user.role !== 'driver') {
       return res
         .status(403)
@@ -787,12 +923,9 @@ app.post('/api/auth/driver/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid driver email or password.' });
     }
 
-    if (!user.emailVerified) {
+    if (!user.phoneVerified) {
       return res.status(403).json({
-        error: 'Please verify your email address before signing in.',
-        requiresEmailVerification: true,
-        email: user.email,
-        role: 'driver',
+        error: 'Please verify your phone number via SMS OTP before signing in.',
       });
     }
 
@@ -818,7 +951,7 @@ app.post('/api/auth/driver/login', async (req, res) => {
     const whitelistRows = await db
       .select()
       .from(approvedDriverEmails)
-      .where(sql`lower(trim(${approvedDriverEmails.email})) = ${normalizeEmail(user.email)}`);
+      .where(sql`lower(trim(${approvedDriverEmails.email})) = ${user.email.toLowerCase().trim()}`);
     if (whitelistRows.length > 0 && whitelistRows[0].status === 'revoked') {
       return res.status(403).json({
         error: 'Your driver authorization has been revoked by the administrator.',
@@ -855,243 +988,6 @@ app.post('/api/auth/driver/login', async (req, res) => {
   } catch (err: any) {
     console.error('Driver login error:', err);
     res.status(500).json({ error: 'Authentication service temporarily unavailable. Please try again.' });
-  }
-});
-
-// Restore Pending Registration State Across Browser Refresh (no secrets exposed)
-app.get('/api/auth/pending-registration', async (req, res) => {
-  try {
-    const ref = typeof req.query.ref === 'string' ? req.query.ref.trim() : undefined;
-    const email = typeof req.query.email === 'string' ? req.query.email.trim() : undefined;
-    const rawRole = typeof req.query.role === 'string' ? req.query.role.trim() : undefined;
-    const role = rawRole === 'student' || rawRole === 'driver' ? rawRole : undefined;
-
-    if (!ref && !email) {
-      return res.status(400).json({ error: 'Registration reference or email is required.' });
-    }
-
-    const status = await getPendingRegistrationStatus({ ref, email, role });
-    if (!status.found) {
-      return res.status(404).json({ found: false, error: 'No pending account found for this email address.' });
-    }
-
-    res.json(status);
-  } catch (err: any) {
-    console.error('Pending registration status lookup error:', err);
-    res.status(500).json({ error: 'Unable to check pending registration status.' });
-  }
-});
-
-// Verify 6-Digit Email OTP (Student & Driver; completes pending registration & preserves driver approval status)
-app.post('/api/auth/verify-otp', async (req, res) => {
-  try {
-    const { registrationRef, email, otp, role } = req.body as {
-      registrationRef?: string;
-      email?: string;
-      otp?: string;
-      role?: 'student' | 'driver';
-    };
-
-    if ((!registrationRef && !email) || !otp) {
-      return res.status(400).json({ error: 'Email address and 6-digit verification code are required.' });
-    }
-
-    const normalizedRole = role === 'student' || role === 'driver' ? role : undefined;
-    const verified = await verifyUserEmailOtp({
-      registrationRef,
-      email,
-      otp,
-      role: normalizedRole,
-    });
-
-    let requiresAdminApproval = false;
-    if (verified.role === 'driver') {
-      const driverStatus =
-        verified.driverStatus ??
-        (
-          await db
-            .select()
-            .from(driverProfiles)
-            .where(eq(driverProfiles.userId, verified.userId))
-        )[0]?.status;
-
-      const whitelist = await db
-        .select()
-        .from(approvedDriverEmails)
-        .where(sql`lower(trim(${approvedDriverEmails.email})) = ${normalizeEmail(verified.email)}`);
-
-      const isDriverApproved =
-        driverStatus === 'approved' &&
-        (whitelist.length === 0 || whitelist[0].status === 'approved');
-      requiresAdminApproval = !isDriverApproved;
-    }
-
-    res.json({
-      success: true,
-      verified: true,
-      registrationRef: verified.registrationRef,
-      email: verified.email,
-      role: verified.role,
-      requiresAdminApproval,
-      message:
-        verified.role === 'driver' && requiresAdminApproval
-          ? 'Email verified successfully! Your driver account is pending administrator approval before you can sign in.'
-          : 'Email verified successfully! You can now sign in to your Rove account.',
-    });
-  } catch (err: any) {
-    if (err instanceof OtpValidationError) {
-      return res.status(err.statusCode).json({
-        error: err.message,
-        code: err.code,
-        remainingAttempts: err.remainingAttempts,
-      });
-    }
-    console.error('Verify OTP error:', err);
-    res.status(500).json({ error: 'Unable to verify code right now. Please try again.' });
-  }
-});
-
-// Resend 6-Digit Email OTP (works seamlessly via registrationRef OR normalized email across pending_registrations & legacy users)
-app.post('/api/auth/resend-otp', async (req, res) => {
-  try {
-    const { registrationRef, email, role } = req.body as {
-      registrationRef?: string;
-      email?: string;
-      role?: 'student' | 'driver';
-    };
-
-    const cleanEmail = email ? normalizeEmail(email) : '';
-    const normalizedRole = role === 'student' || role === 'driver' ? role : undefined;
-
-    if (!registrationRef && !cleanEmail) {
-      return res.status(400).json({ error: 'Email address is required.' });
-    }
-
-    // 1. Resolve active pending_registrations row first
-    let pending = registrationRef ? await findPendingRegistrationByRef(registrationRef) : null;
-    if (pending && cleanEmail && normalizeEmail(pending.email) !== cleanEmail) {
-      pending = null;
-    }
-    if (pending && pending.status === 'superseded') {
-      const replacement = await findActivePendingRegistrationByEmail(
-        pending.email,
-        normalizedRole || (pending.role === 'driver' ? 'driver' : 'student')
-      );
-      pending = replacement || pending;
-    }
-    if (!pending && cleanEmail) {
-      pending = await findActivePendingRegistrationByEmail(cleanEmail, normalizedRole);
-    }
-
-    let targetEmail = '';
-    let targetName = '';
-    let targetRole: 'student' | 'driver' | null = null;
-    let pendingRegistrationId: number | null = null;
-    let targetRef: string | null = null;
-    let legacyUserId: number | null = null;
-
-    if (pending) {
-      if (normalizedRole && pending.role !== normalizedRole) {
-        return res.status(403).json({
-          error: `This email belongs to a ${pending.role} account. Please switch to the ${pending.role} portal.`,
-        });
-      }
-      if (pending.status === 'verified') {
-        return res.status(400).json({
-          error: 'This email address is already verified. Please sign in.',
-          alreadyVerified: true,
-        });
-      }
-      if (pending.status === 'pending') {
-        targetEmail = normalizeEmail(pending.email);
-        targetName = pending.fullName;
-        targetRole = pending.role === 'driver' ? 'driver' : 'student';
-        pendingRegistrationId = pending.id;
-        targetRef = pending.registrationRef;
-      }
-    }
-
-    // 2. Fallback to legacy users table if no active pending_registrations row
-    if (!targetEmail && cleanEmail) {
-      const user = await findUserByNormalizedEmail(cleanEmail);
-      if (user) {
-        if (normalizedRole && user.role !== normalizedRole) {
-          return res.status(403).json({
-            error: `This email belongs to a ${user.role} account. Please switch to the ${user.role} portal.`,
-          });
-        }
-        if (user.emailVerified) {
-          return res.status(400).json({
-            error: 'This email address is already verified. Please sign in.',
-            alreadyVerified: true,
-          });
-        }
-        if (user.role !== 'student' && user.role !== 'driver') {
-          return res.status(400).json({ error: 'Unsupported account role for OTP verification.' });
-        }
-        targetEmail = normalizeEmail(user.email);
-        targetName = user.fullName;
-        targetRole = user.role;
-        legacyUserId = user.id;
-      }
-    }
-
-    if (!targetEmail || !targetRole) {
-      return res.status(404).json({ error: 'No pending account found for this email address.' });
-    }
-
-    const emailStatus = getEmailProviderStatus();
-    if (!emailStatus.configured) {
-      return res.status(503).json({
-        error: `Email verification service is not configured. Please set ${emailStatus.missingVars.join(', ')} (or RESEND_API_KEY) on the server.`,
-      });
-    }
-
-    const issued = await issueEmailOtp({
-      pendingRegistrationId,
-      registrationRef: targetRef,
-      userId: legacyUserId,
-      email: targetEmail,
-      role: targetRole,
-      enforceCooldown: true,
-    });
-
-    try {
-      await sendVerificationOtpEmail({
-        toEmail: targetEmail,
-        otp: issued.otp,
-        recipientName: targetName,
-      });
-    } catch (emailErr: any) {
-      await invalidateOtpRecord(issued.recordId);
-      console.error('Resend OTP email delivery failed:', emailErr);
-      if (emailErr instanceof EmailConfigurationError) {
-        return res.status(503).json({ error: emailErr.message });
-      }
-      if (emailErr instanceof EmailDeliveryError) {
-        return res.status(502).json({ error: emailErr.message });
-      }
-      return res.status(502).json({ error: 'Failed to send verification email. Please try again.' });
-    }
-
-    res.json({
-      success: true,
-      registrationRef: targetRef,
-      email: targetEmail,
-      role: targetRole,
-      expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
-      cooldownSeconds: issued.cooldownSeconds,
-      message: 'A new 6-digit verification code has been sent to your email address.',
-    });
-  } catch (err: any) {
-    if (err instanceof OtpRateLimitError) {
-      return res.status(429).json({
-        error: err.message,
-        retryAfterSeconds: err.retryAfterSeconds,
-      });
-    }
-    console.error('Resend OTP error:', err);
-    res.status(500).json({ error: 'Failed to resend verification code.' });
   }
 });
 

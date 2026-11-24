@@ -67,10 +67,10 @@ export const authenticateUser = async (
     const existingUsers = await db.select().from(users).where(eq(users.uid, resolvedUid));
     if (existingUsers.length > 0) {
       const found = existingUsers[0];
-      if (!found.emailVerified && found.role !== 'admin') {
+      if (!found.phoneVerified && found.role !== 'admin') {
         return res.status(403).json({
-          error: 'Please verify your email address before accessing your Rove account.',
-          requiresEmailVerification: true,
+          error: 'Please verify your phone number via SMS OTP before accessing your Rove account.',
+          requiresPhoneVerification: true,
         });
       }
       req.user = found as AppUser;

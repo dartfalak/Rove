@@ -22,6 +22,8 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash'),
   emailVerified: boolean('email_verified').notNull().default(false),
   emailVerifiedAt: timestamp('email_verified_at'),
+  phoneVerified: boolean('phone_verified').notNull().default(false),
+  phoneVerifiedAt: timestamp('phone_verified_at'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -298,5 +300,35 @@ export const emailOtpVerificationsRelations = relations(emailOtpVerifications, (
     references: [pendingRegistrations.id],
   }),
 }));
+
+// Secure SMS OTP Verifications (hashed OTPs bound to exact +92 phone & role, single-use proof token)
+export const smsOtpVerifications = pgTable('sms_otp_verifications', {
+  id: serial('id').primaryKey(),
+  phone: text('phone').notNull(), // Formatted: +92 3XX XXXXXXX
+  phoneE164: text('phone_e164').notNull(), // Canonical: +923XXXXXXXXX
+  role: text('role').notNull(), // 'student' | 'driver'
+  otpHash: text('otp_hash').notNull(),
+  salt: text('salt').notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  lastSentAt: timestamp('last_sent_at').notNull().defaultNow(),
+  resendCount: integer('resend_count').notNull().default(0),
+  attemptCount: integer('attempt_count').notNull().default(0),
+  isUsed: boolean('is_used').notNull().default(false),
+  usedAt: timestamp('used_at'),
+  invalidatedAt: timestamp('invalidated_at'),
+  verificationTokenHash: text('verification_token_hash'),
+  tokenExpiresAt: timestamp('token_expires_at'),
+  tokenConsumedAt: timestamp('token_consumed_at'),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const smsOtpVerificationsRelations = relations(smsOtpVerifications, ({ one }) => ({
+  user: one(users, {
+    fields: [smsOtpVerifications.userId],
+    references: [users.id],
+  }),
+}));
+
 
 

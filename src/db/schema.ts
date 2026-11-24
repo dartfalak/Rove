@@ -3,7 +3,6 @@ import {
   boolean,
   doublePrecision,
   integer,
-  jsonb,
   pgTable,
   serial,
   text,
@@ -20,10 +19,6 @@ export const users = pgTable('users', {
   role: text('role').notNull().default('student'), // 'student' | 'driver' | 'admin'
   avatarUrl: text('avatar_url'),
   passwordHash: text('password_hash'),
-  emailVerified: boolean('email_verified').notNull().default(false),
-  emailVerifiedAt: timestamp('email_verified_at'),
-  phoneVerified: boolean('phone_verified').notNull().default(false),
-  phoneVerifiedAt: timestamp('phone_verified_at'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -241,94 +236,3 @@ export const approvedDriverEmails = pgTable('approved_driver_emails', {
   notes: text('notes').default('Pre-approved by Transport Administration'),
   createdAt: timestamp('created_at').defaultNow(),
 });
-
-// Persistent Pending Registrations (survives page refresh & ties OTP directly to registrationRef)
-export const pendingRegistrations = pgTable('pending_registrations', {
-  id: serial('id').primaryKey(),
-  registrationRef: text('registration_ref').notNull().unique(),
-  email: text('email').notNull(),
-  role: text('role').notNull(), // 'student' | 'driver'
-  fullName: text('full_name').notNull(),
-  phone: text('phone').notNull(),
-  passwordHash: text('password_hash').notNull(),
-  profilePayload: jsonb('profile_payload').$type<Record<string, any>>().notNull(),
-  status: text('status').notNull().default('pending'), // 'pending' | 'verified' | 'superseded'
-  completedUserId: integer('completed_user_id').references(() => users.id, { onDelete: 'set null' }),
-  verifiedAt: timestamp('verified_at'),
-  createdAt: timestamp('created_at').defaultNow(),
-  updatedAt: timestamp('updated_at').defaultNow(),
-});
-
-// Secure Email OTP Verifications (hashed OTPs, 5-minute TTL, cooldown & attempt limits)
-export const emailOtpVerifications = pgTable('email_otp_verifications', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
-  pendingRegistrationId: integer('pending_registration_id').references(
-    () => pendingRegistrations.id,
-    { onDelete: 'cascade' }
-  ),
-  registrationRef: text('registration_ref'),
-  email: text('email').notNull(),
-  role: text('role').notNull(), // 'student' | 'driver'
-  otpHash: text('otp_hash').notNull(),
-  salt: text('salt').notNull(),
-  expiresAt: timestamp('expires_at').notNull(),
-  lastSentAt: timestamp('last_sent_at').notNull().defaultNow(),
-  resendCount: integer('resend_count').notNull().default(0),
-  attemptCount: integer('attempt_count').notNull().default(0),
-  isUsed: boolean('is_used').notNull().default(false),
-  usedAt: timestamp('used_at'),
-  invalidatedAt: timestamp('invalidated_at'),
-  createdAt: timestamp('created_at').defaultNow(),
-});
-
-export const pendingRegistrationsRelations = relations(pendingRegistrations, ({ one, many }) => ({
-  completedUser: one(users, {
-    fields: [pendingRegistrations.completedUserId],
-    references: [users.id],
-  }),
-  otps: many(emailOtpVerifications),
-}));
-
-export const emailOtpVerificationsRelations = relations(emailOtpVerifications, ({ one }) => ({
-  user: one(users, {
-    fields: [emailOtpVerifications.userId],
-    references: [users.id],
-  }),
-  pendingRegistration: one(pendingRegistrations, {
-    fields: [emailOtpVerifications.pendingRegistrationId],
-    references: [pendingRegistrations.id],
-  }),
-}));
-
-// Secure SMS OTP Verifications (hashed OTPs bound to exact +92 phone & role, single-use proof token)
-export const smsOtpVerifications = pgTable('sms_otp_verifications', {
-  id: serial('id').primaryKey(),
-  phone: text('phone').notNull(), // Formatted: +92 3XX XXXXXXX
-  phoneE164: text('phone_e164').notNull(), // Canonical: +923XXXXXXXXX
-  role: text('role').notNull(), // 'student' | 'driver'
-  otpHash: text('otp_hash').notNull(),
-  salt: text('salt').notNull(),
-  expiresAt: timestamp('expires_at').notNull(),
-  lastSentAt: timestamp('last_sent_at').notNull().defaultNow(),
-  resendCount: integer('resend_count').notNull().default(0),
-  attemptCount: integer('attempt_count').notNull().default(0),
-  isUsed: boolean('is_used').notNull().default(false),
-  usedAt: timestamp('used_at'),
-  invalidatedAt: timestamp('invalidated_at'),
-  verificationTokenHash: text('verification_token_hash'),
-  tokenExpiresAt: timestamp('token_expires_at'),
-  tokenConsumedAt: timestamp('token_consumed_at'),
-  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
-  createdAt: timestamp('created_at').defaultNow(),
-});
-
-export const smsOtpVerificationsRelations = relations(smsOtpVerifications, ({ one }) => ({
-  user: one(users, {
-    fields: [smsOtpVerifications.userId],
-    references: [users.id],
-  }),
-}));
-
-
-

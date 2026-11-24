@@ -16,10 +16,6 @@ export async function seedDatabaseIfEmpty() {
       fullName: 'Transport Admin Office',
       phone: '',
       role: 'admin',
-      emailVerified: true,
-      emailVerifiedAt: new Date(),
-      phoneVerified: true,
-      phoneVerifiedAt: new Date(),
     });
 
     console.log('Rove core administrator initialized cleanly.');

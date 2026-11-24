@@ -34,6 +34,7 @@ import {
 } from '../utils/rideScheduleHelper.ts';
 import { useRealtimeSync } from '../utils/realtimeClient.ts';
 import { formatDisplayEmail, formatDisplayName } from '../utils/formatters.ts';
+import { getAuthHeaders } from '../utils/authHeaders.ts';
 
 interface StudentDashboardProps {
   currentUser: User;
@@ -241,11 +242,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     try {
       const res = await fetch('/api/student/update-pickup-location', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-          Authorization: `Bearer ${localStorage.getItem('rove_auth_token') || ''}`,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           address: loc.address,
           area: loc.area,
@@ -312,10 +309,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     try {
       const res = await fetch('/api/student/update-destination', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           destinationAddress: dest.address,
           destinationLat: dest.lat,
@@ -365,7 +359,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const fetchSchedule = async (date: string) => {
     try {
       const res = await fetch(`/api/student/dashboard?date=${date}`, {
-        headers: { 'x-uniride-user': currentUser.uid },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -610,11 +604,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     try {
       const res = await fetch('/api/student/request-ride', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-          Authorization: `Bearer ${localStorage.getItem('rove_auth_token') || ''}`,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           scheduleDate: selectedDate,
           classStartTime: selectedClassStartTime,
@@ -702,10 +692,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         '';
       const res = await fetch(`/api/student/ride/${targetRide.id}`, {
         method: 'DELETE',
-        headers: {
-          'x-uniride-user': currentUser.uid,
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
+        headers: getAuthHeaders(token ? { Authorization: `Bearer ${token}` } : undefined),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -748,10 +735,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     try {
       const res = await fetch('/api/student/profile', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           fullName: profileForm.fullName,
           phone: profileForm.phone,

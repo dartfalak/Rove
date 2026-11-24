@@ -49,21 +49,7 @@ import {
 import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from './src/utils/pakistanBoundary.ts';
 import { validatePakistaniPhone } from './src/utils/phoneValidation.ts';
 import { calculatePickupTimeOneHourBefore } from './src/utils/rideScheduleHelper.ts';
-import {
-  getSmsProviderStatus,
-  sendVerificationOtpSms,
-  SmsConfigurationError,
-  SmsDeliveryError,
-} from './src/server/smsService.ts';
-import {
-  consumePhoneVerificationToken,
-  issueSmsOtp,
-  linkUserToSmsOtpRecord,
-  removeFailedSmsOtpRecord,
-  SmsOtpRateLimitError,
-  SmsOtpValidationError,
-  verifySmsOtp,
-} from './src/server/smsOtpService.ts';
+import { adminAuth } from './src/lib/firebase-admin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -321,139 +307,83 @@ app.post('/api/auth/logout', authenticateUser, async (req: AuthRequest, res) => 
   }
 });
 
-// Send SMS 6-Digit OTP to Pakistani mobile number (+92) for Student or Driver registration
-app.post('/api/auth/sms/send-otp', async (req, res) => {
-  try {
-    const { phone, role } = req.body as {
-      phone?: string;
-      role?: 'student' | 'driver';
-    };
-
-    if (role !== 'student' && role !== 'driver') {
-      return res.status(400).json({ error: 'Account role must be student or driver.' });
-    }
-
-    if (!phone || !phone.trim()) {
-      return res.status(400).json({ error: 'Pakistani mobile number (+92 3XX XXXXXXX) is required.' });
-    }
-
-    const phoneCheck = validatePakistaniPhone(phone);
-    if (!phoneCheck.isValid) {
-      return res.status(400).json({
-        error: phoneCheck.error || 'Please enter a valid Pakistani mobile number in +92 3XX XXXXXXX format.',
-      });
-    }
-
-    const smsStatus = getSmsProviderStatus();
-    if (!smsStatus.configured) {
-      return res.status(503).json({
-        error: `SMS verification service is not configured. Missing server variables: ${smsStatus.missingVars.join(', ')}.`,
-      });
-    }
-
-    const issued = await issueSmsOtp({
-      phone: phoneCheck.formatted,
-      role,
-    });
-
-    try {
-      await sendVerificationOtpSms({
-        toPhoneE164: issued.phoneE164,
-        otp: issued.otp,
-      });
-    } catch (smsErr: any) {
-      await removeFailedSmsOtpRecord(issued.recordId);
-      if (smsErr instanceof SmsConfigurationError) {
-        return res.status(503).json({ error: smsErr.message });
+async function hasExistingAuthenticatedSession(req: express.Request): Promise<boolean> {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (token) {
+      const verified = verifyToken(token);
+      if (verified?.uid) {
+        const existing = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.uid, verified.uid))
+          .limit(1);
+        if (existing.length > 0) return true;
       }
-      if (smsErr instanceof SmsDeliveryError) {
-        return res.status(502).json({ error: smsErr.message });
+      try {
+        const decoded = await adminAuth.verifyIdToken(token);
+        if (decoded?.uid) {
+          const existing = await db
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.uid, decoded.uid))
+            .limit(1);
+          if (existing.length > 0) return true;
+        }
+      } catch {
+        // Invalid/expired bearer token does not count as an active session
       }
-      return res.status(502).json({
-        error: 'Unable to send verification SMS right now. Please check the phone number and try again.',
-      });
     }
-
-    res.json({
-      success: true,
-      phone: issued.formattedPhone,
-      role,
-      expiresInSeconds: issued.expiresInSeconds,
-      cooldownSeconds: issued.cooldownSeconds,
-      message: `We’ve sent a 6-digit verification code via SMS to ${issued.formattedPhone}.`,
-    });
-  } catch (err: any) {
-    if (err instanceof SmsOtpRateLimitError) {
-      return res.status(429).json({
-        error: err.message,
-        retryAfterSeconds: err.retryAfterSeconds,
-      });
-    }
-    if (err instanceof SmsOtpValidationError) {
-      return res.status(err.statusCode).json({
-        error: err.message,
-        code: err.code,
-      });
-    }
-    console.error('Send SMS OTP error:', err);
-    res.status(500).json({ error: 'Failed to send SMS verification code.' });
   }
-});
+  return false;
+}
 
-// Verify 6-Digit SMS OTP and return single-use phone verification proof token bound to phone + role
-app.post('/api/auth/sms/verify-otp', async (req, res) => {
-  try {
-    const { phone, otp, role } = req.body as {
-      phone?: string;
-      otp?: string;
-      role?: 'student' | 'driver';
-    };
+function getRoleTamperingError(body: Record<string, any>, expectedRole: 'student' | 'driver'): string | null {
+  if (!body || typeof body !== 'object') return null;
 
-    if (role !== 'student' && role !== 'driver') {
-      return res.status(400).json({ error: 'Account role must be student or driver.' });
+  const submittedRole = body.role ?? body.accountType ?? body.userRole;
+  if (submittedRole !== undefined && submittedRole !== null && String(submittedRole).trim() !== '') {
+    if (String(submittedRole).toLowerCase().trim() !== expectedRole) {
+      return `Role manipulation is not permitted. This endpoint only creates ${expectedRole} accounts.`;
     }
-
-    if (!phone || !otp) {
-      return res.status(400).json({ error: 'Phone number and 6-digit SMS verification code are required.' });
-    }
-
-    const result = await verifySmsOtp({
-      phone,
-      otp,
-      role,
-    });
-
-    res.json({
-      success: true,
-      verified: true,
-      phone: result.phone,
-      role: result.role,
-      verificationToken: result.verificationToken,
-      tokenExpiresInSeconds: result.tokenExpiresInSeconds,
-      message: 'Phone number verified successfully via SMS!',
-    });
-  } catch (err: any) {
-    if (err instanceof SmsOtpValidationError) {
-      return res.status(err.statusCode).json({
-        error: err.message,
-        code: err.code,
-        remainingAttempts: err.remainingAttempts,
-      });
-    }
-    console.error('Verify SMS OTP error:', err);
-    res.status(500).json({ error: 'Unable to verify SMS code right now. Please try again.' });
   }
-});
 
-// Student Sign-Up (requires server-verified SMS OTP proof bound to exact phone number)
+  if (body.isAdmin === true || body.isAdmin === 'true') {
+    return 'Role manipulation is not permitted.';
+  }
+  if (expectedRole === 'student' && (body.isDriver === true || body.isDriver === 'true')) {
+    return 'Role manipulation is not permitted. Student registration creates Student accounts only.';
+  }
+  if (expectedRole === 'driver' && (body.isStudent === true || body.isStudent === 'true')) {
+    return 'Role manipulation is not permitted. Driver registration creates Driver accounts only.';
+  }
+  if (expectedRole === 'driver' && (body.status !== undefined || body.isApproved !== undefined)) {
+    return 'Driver approval status is controlled exclusively by administrators.';
+  }
+
+  return null;
+}
+
+// Student Sign-Up (strictly assigns role = 'student', blocks role switching and tampering)
 app.post('/api/auth/student/register', async (req, res) => {
   try {
+    if (await hasExistingAuthenticatedSession(req)) {
+      return res.status(403).json({
+        error: 'You are already signed in. Existing accounts cannot switch roles or register a conflicting account.',
+      });
+    }
+
+    const tamperError = getRoleTamperingError(req.body, 'student');
+    if (tamperError) {
+      return res.status(403).json({ error: tamperError });
+    }
+
     const {
       fullName,
       email,
       password,
       phone,
-      phoneVerificationToken,
       studentIdNumber,
       gender,
       homeAddress,
@@ -468,7 +398,7 @@ app.post('/api/auth/student/register', async (req, res) => {
         .json({ error: 'Full name, email, password, Student ID, and phone number are required.' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
@@ -478,24 +408,23 @@ app.post('/api/auth/student/register', async (req, res) => {
       return res.status(400).json({ error: phoneCheck.error || 'Invalid Pakistani phone number.' });
     }
 
-    if (password.length < 6) {
+    if (String(password).length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
-    if (!phoneVerificationToken || typeof phoneVerificationToken !== 'string') {
-      return res.status(403).json({
-        error: 'Please verify your phone number via SMS OTP before completing registration.',
-      });
-    }
-
     const existingUsers = await db
-      .select({ id: users.id })
+      .select({ id: users.id, role: users.role })
       .from(users)
       .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
       .limit(1);
 
     if (existingUsers.length > 0) {
-      return res.status(400).json({ error: 'An account with this email already exists.' });
+      if (existingUsers[0].role !== 'student') {
+        return res.status(403).json({
+          error: 'This email is already registered as a Driver or Administrator account. Role switching is not permitted.',
+        });
+      }
+      return res.status(409).json({ error: 'An account with this email already exists.' });
     }
 
     const hasProvidedLocation = Boolean(
@@ -510,24 +439,23 @@ app.post('/api/auth/student/register', async (req, res) => {
 
     const passwordHash = hashPassword(password);
     const uid = `student-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-    const now = new Date();
 
     const created = await db.transaction(async (tx) => {
-      const consumedProof = await consumePhoneVerificationToken({
-        phone: phoneCheck.formatted,
-        role: 'student',
-        verificationToken: phoneVerificationToken,
-        tx,
-      });
-
       const duplicateCheck = await tx
-        .select({ id: users.id })
+        .select({ id: users.id, role: users.role })
         .from(users)
         .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
         .limit(1);
+
       if (duplicateCheck.length > 0) {
+        if (duplicateCheck[0].role !== 'student') {
+          throw Object.assign(
+            new Error('This email is already registered as a Driver or Administrator account. Role switching is not permitted.'),
+            { statusCode: 403 }
+          );
+        }
         throw Object.assign(new Error('An account with this email already exists.'), {
-          statusCode: 400,
+          statusCode: 409,
         });
       }
 
@@ -536,13 +464,10 @@ app.post('/api/auth/student/register', async (req, res) => {
         .values({
           uid,
           email: cleanEmail,
-          fullName: fullName.trim(),
-          phone: consumedProof.phone,
-          role: 'student',
+          fullName: String(fullName).trim(),
+          phone: phoneCheck.formatted,
+          role: 'student', // Strictly enforced by backend
           passwordHash,
-          emailVerified: false,
-          phoneVerified: true,
-          phoneVerifiedAt: now,
         })
         .returning();
 
@@ -550,7 +475,7 @@ app.post('/api/auth/student/register', async (req, res) => {
         .insert(studentProfiles)
         .values({
           userId: newUser.id,
-          studentIdNumber: studentIdNumber.trim(),
+          studentIdNumber: String(studentIdNumber).trim(),
           gender: gender || 'female',
           homeAddress: hasProvidedLocation ? homeAddress.trim() : '',
           pickupArea: pickupArea && typeof pickupArea === 'string' ? pickupArea.trim() : '',
@@ -563,8 +488,6 @@ app.post('/api/auth/student/register', async (req, res) => {
         })
         .returning();
 
-      await linkUserToSmsOtpRecord(consumedProof.otpRecordId, newUser.id, tx);
-
       return { user: newUser, profile: newProfile };
     });
 
@@ -572,12 +495,12 @@ app.post('/api/auth/student/register', async (req, res) => {
       id: created.user.id,
       uid: created.user.uid,
       email: created.user.email,
-      role: created.user.role,
+      role: 'student',
     });
 
     res.status(201).json({
       success: true,
-      message: 'Student account created and phone verified via SMS!',
+      message: 'Student account created successfully!',
       token,
       user: {
         id: created.user.id,
@@ -585,23 +508,20 @@ app.post('/api/auth/student/register', async (req, res) => {
         email: created.user.email,
         fullName: created.user.fullName,
         phone: created.user.phone,
-        role: created.user.role,
+        role: 'student',
       },
       profile: created.profile,
     });
   } catch (err: any) {
-    if (err instanceof SmsOtpValidationError) {
-      return res.status(err.statusCode).json({ error: err.message, code: err.code });
-    }
-    if (err?.statusCode === 400) {
-      return res.status(400).json({ error: err.message });
+    if (err?.statusCode === 403 || err?.statusCode === 409 || err?.statusCode === 400) {
+      return res.status(err.statusCode).json({ error: err.message });
     }
     console.error('Student registration error:', err);
     res.status(500).json({ error: 'Registration failed. Please check inputs and try again.' });
   }
 });
 
-// Student Login
+// Student Login (enforces database role === 'student' and student profile consistency)
 app.post('/api/auth/student/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -609,7 +529,7 @@ app.post('/api/auth/student/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
     const foundUsers = await db
       .select()
       .from(users)
@@ -632,22 +552,30 @@ app.post('/api/auth/student/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
-    if (!user.phoneVerified) {
-      return res.status(403).json({
-        error: 'Please verify your phone number via SMS OTP before signing in.',
-      });
+    const conflictingDriver = await db
+      .select({ id: driverProfiles.id })
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, user.id))
+      .limit(1);
+    if (conflictingDriver.length > 0) {
+      return res.status(403).json({ error: 'Access denied: Conflicting account role detected.' });
     }
 
     const studentRecord = await db
       .select()
       .from(studentProfiles)
-      .where(eq(studentProfiles.userId, user.id));
+      .where(eq(studentProfiles.userId, user.id))
+      .limit(1);
+
+    if (studentRecord.length === 0) {
+      return res.status(403).json({ error: 'Access denied: Valid student profile not found.' });
+    }
 
     const token = createToken({
       id: user.id,
       uid: user.uid,
       email: user.email,
-      role: user.role,
+      role: 'student',
     });
 
     res.json({
@@ -659,9 +587,9 @@ app.post('/api/auth/student/login', async (req, res) => {
         email: user.email,
         fullName: user.fullName,
         phone: user.phone,
-        role: user.role,
+        role: 'student',
       },
-      profile: studentRecord[0] || null,
+      profile: studentRecord[0],
     });
   } catch (err: any) {
     console.error('Student login error:', err);
@@ -669,15 +597,25 @@ app.post('/api/auth/student/login', async (req, res) => {
   }
 });
 
-// Driver Sign-Up (enforces admin approval check AND server-verified SMS OTP proof; never auto-approves unapproved drivers)
+// Driver Sign-Up (requires admin-approved email eligibility, blocks existing student/admin accounts, creates account in pending_approval status)
 app.post('/api/auth/driver/register', async (req, res) => {
   try {
+    if (await hasExistingAuthenticatedSession(req)) {
+      return res.status(403).json({
+        error: 'You are already signed in. Existing accounts cannot switch roles or register a conflicting account.',
+      });
+    }
+
+    const tamperError = getRoleTamperingError(req.body, 'driver');
+    if (tamperError) {
+      return res.status(403).json({ error: tamperError });
+    }
+
     const {
       fullName,
       email,
       password,
       phone,
-      phoneVerificationToken,
       licenseNumber,
       vehicleModel,
       registrationNumber,
@@ -691,7 +629,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
@@ -701,11 +639,27 @@ app.post('/api/auth/driver/register', async (req, res) => {
       return res.status(400).json({ error: phoneCheck.error || 'Invalid Pakistani phone number.' });
     }
 
-    if (password.length < 6) {
+    if (String(password).length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
-    // Check if driver email is authorized by Rove transport administration (SMS OTP never bypasses this)
+    // Prevent existing student/admin/driver accounts from re-registering or switching roles
+    const existingUsers = await db
+      .select({ id: users.id, role: users.role })
+      .from(users)
+      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+      .limit(1);
+
+    if (existingUsers.length > 0) {
+      if (existingUsers[0].role !== 'driver') {
+        return res.status(403).json({
+          error: 'This email belongs to an existing Student or Administrator account. Role switching is not permitted.',
+        });
+      }
+      return res.status(409).json({ error: 'A Driver account with this email already exists.' });
+    }
+
+    // Validate driver eligibility against administrator whitelist before creating the account
     const approvalCheck = await db
       .select()
       .from(approvedDriverEmails)
@@ -719,24 +673,8 @@ app.post('/api/auth/driver/register', async (req, res) => {
 
     if (approvalCheck.length === 0) {
       return res.status(403).json({
-        error: 'Driver registration is restricted. Please contact the Rove administrator for approval.',
+        error: 'Driver registration is restricted. An administrator-approved email address or invitation is required.',
       });
-    }
-
-    if (!phoneVerificationToken || typeof phoneVerificationToken !== 'string') {
-      return res.status(403).json({
-        error: 'Please verify your phone number via SMS OTP before completing driver registration.',
-      });
-    }
-
-    const existingUsers = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
-      .limit(1);
-
-    if (existingUsers.length > 0) {
-      return res.status(400).json({ error: 'An account with this email already exists.' });
     }
 
     const cleanRegNumber =
@@ -754,62 +692,67 @@ app.post('/api/auth/driver/register', async (req, res) => {
 
     const passwordHash = hashPassword(password);
     const uid = `driver-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-    const now = new Date();
     const cleanModel = typeof vehicleModel === 'string' ? vehicleModel.trim() : '';
     const cleanColor = typeof vehicleColor === 'string' ? vehicleColor.trim() : '';
     const cleanCapacity = Number(vehicleCapacity);
 
     const created = await db.transaction(async (tx) => {
-      const consumedProof = await consumePhoneVerificationToken({
-        phone: phoneCheck.formatted,
-        role: 'driver',
-        verificationToken: phoneVerificationToken,
-        tx,
-      });
-
       const duplicateCheck = await tx
-        .select({ id: users.id })
+        .select({ id: users.id, role: users.role })
         .from(users)
         .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
         .limit(1);
       if (duplicateCheck.length > 0) {
-        throw Object.assign(new Error('An account with this email already exists.'), {
-          statusCode: 400,
+        if (duplicateCheck[0].role !== 'driver') {
+          throw Object.assign(
+            new Error('This email belongs to an existing Student or Administrator account. Role switching is not permitted.'),
+            { statusCode: 403 }
+          );
+        }
+        throw Object.assign(new Error('A Driver account with this email already exists.'), {
+          statusCode: 409,
         });
       }
 
-      // Re-verify whitelist inside transaction so SMS OTP can never grant access if approval was revoked
+      // Re-verify whitelist inside transaction
       const whitelist = await tx
         .select()
         .from(approvedDriverEmails)
-        .where(sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`)
+        .where(
+          and(
+            sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`,
+            eq(approvedDriverEmails.status, 'approved')
+          )
+        )
         .limit(1);
-      const isAdminApproved = whitelist[0]?.status === 'approved';
-      const driverStatus = isAdminApproved ? 'approved' : 'pending_approval';
+      if (whitelist.length === 0) {
+        throw Object.assign(
+          new Error('Driver registration is restricted. An administrator-approved email address or invitation is required.'),
+          { statusCode: 403 }
+        );
+      }
 
       const [newUser] = await tx
         .insert(users)
         .values({
           uid,
           email: cleanEmail,
-          fullName: fullName.trim(),
-          phone: consumedProof.phone,
-          role: 'driver',
+          fullName: String(fullName).trim(),
+          phone: phoneCheck.formatted,
+          role: 'driver', // Strictly enforced by backend
           passwordHash,
-          emailVerified: false,
-          phoneVerified: true,
-          phoneVerifiedAt: now,
         })
         .returning();
 
+      // New driver accounts always start in Pending approval until an administrator approves them
       const [newDriverProfile] = await tx
         .insert(driverProfiles)
         .values({
           userId: newUser.id,
-          licenseNumber: licenseNumber.trim(),
-          phone: consumedProof.phone,
-          status: driverStatus,
-          isAvailable: isAdminApproved,
+          licenseNumber: String(licenseNumber).trim(),
+          phone: phoneCheck.formatted,
+          status: 'pending_approval',
+          isAvailable: false,
         })
         .returning();
 
@@ -838,61 +781,31 @@ app.post('/api/auth/driver/register', async (req, res) => {
         lastAddress: '',
       });
 
-      await linkUserToSmsOtpRecord(consumedProof.otpRecordId, newUser.id, tx);
-
       return {
         user: newUser,
         profile: newDriverProfile,
         vehicle: vehicleRow,
-        isAdminApproved,
       };
     });
 
-    if (!created.isAdminApproved) {
-      return res.status(201).json({
-        success: true,
-        requiresAdminApproval: true,
-        message:
-          'Driver registration completed and phone verified! Your account is pending administrator approval before you can sign in.',
-      });
-    }
-
-    const token = createToken({
-      id: created.user.id,
-      uid: created.user.uid,
-      email: created.user.email,
-      role: created.user.role,
-    });
-
-    res.status(201).json({
+    // Never issue a session token while driver account is pending administrator approval
+    return res.status(201).json({
       success: true,
-      requiresAdminApproval: false,
-      message: 'Driver account created and phone verified via SMS!',
-      token,
-      user: {
-        id: created.user.id,
-        uid: created.user.uid,
-        email: created.user.email,
-        fullName: created.user.fullName,
-        phone: created.user.phone,
-        role: created.user.role,
-      },
-      profile: created.profile,
-      vehicle: created.vehicle,
+      requiresAdminApproval: true,
+      driverStatus: created.profile.status,
+      message:
+        'Driver account created and is pending administrator approval. You can sign in once an administrator approves your account.',
     });
   } catch (err: any) {
-    if (err instanceof SmsOtpValidationError) {
-      return res.status(err.statusCode).json({ error: err.message, code: err.code });
-    }
-    if (err?.statusCode === 400) {
-      return res.status(400).json({ error: err.message });
+    if (err?.statusCode === 403 || err?.statusCode === 409 || err?.statusCode === 400) {
+      return res.status(err.statusCode).json({ error: err.message });
     }
     console.error('Driver registration error:', err);
     res.status(500).json({ error: 'Driver registration failed. Check inputs.' });
   }
 });
 
-// Driver Login (enforces phone verification AND existing admin approval checks)
+// Driver Login (enforces database role === 'driver', profile consistency, and administrator approval)
 app.post('/api/auth/driver/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -900,7 +813,7 @@ app.post('/api/auth/driver/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
     const foundUsers = await db
       .select()
       .from(users)
@@ -923,52 +836,61 @@ app.post('/api/auth/driver/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid driver email or password.' });
     }
 
-    if (!user.phoneVerified) {
-      return res.status(403).json({
-        error: 'Please verify your phone number via SMS OTP before signing in.',
-      });
+    const conflictingStudent = await db
+      .select({ id: studentProfiles.id })
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, user.id))
+      .limit(1);
+    if (conflictingStudent.length > 0) {
+      return res.status(403).json({ error: 'Access denied: Conflicting account role detected.' });
     }
 
     const driverRecord = await db
       .select()
       .from(driverProfiles)
-      .where(eq(driverProfiles.userId, user.id));
+      .where(eq(driverProfiles.userId, user.id))
+      .limit(1);
 
-    if (driverRecord.length > 0) {
-      const driverStatus = driverRecord[0].status;
-      if (driverStatus === 'pending_approval') {
-        return res.status(403).json({
-          error: 'Your driver account is pending approval by the administrator. Please contact Rove transport office.',
-        });
-      }
-      if (driverStatus === 'rejected') {
-        return res.status(403).json({
-          error: 'Your driver account registration has been rejected by the administrator.',
-        });
-      }
+    if (driverRecord.length === 0) {
+      return res.status(403).json({ error: 'Access denied: Driver profile not found.' });
+    }
+
+    const driverStatus = driverRecord[0].status;
+    if (driverStatus === 'pending_approval') {
+      return res.status(403).json({
+        error: 'Your driver account is pending approval by the administrator. Please contact Rove transport office.',
+      });
+    }
+    if (driverStatus === 'rejected') {
+      return res.status(403).json({
+        error: 'Your driver account registration has been rejected by the administrator.',
+      });
+    }
+    if (driverStatus !== 'approved' && driverStatus !== 'active') {
+      return res.status(403).json({
+        error: 'Access denied: Driver account is not approved.',
+      });
     }
 
     const whitelistRows = await db
       .select()
       .from(approvedDriverEmails)
-      .where(sql`lower(trim(${approvedDriverEmails.email})) = ${user.email.toLowerCase().trim()}`);
-    if (whitelistRows.length > 0 && whitelistRows[0].status === 'revoked') {
+      .where(sql`lower(trim(${approvedDriverEmails.email})) = ${user.email.toLowerCase().trim()}`)
+      .limit(1);
+    if (whitelistRows.length === 0 || whitelistRows[0].status !== 'approved') {
       return res.status(403).json({
-        error: 'Your driver authorization has been revoked by the administrator.',
+        error: 'Your driver authorization has been revoked or is missing administrator approval.',
       });
     }
 
-    let vehicleData = null;
-    if (driverRecord.length > 0) {
-      const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driverRecord[0].id));
-      vehicleData = v[0] || null;
-    }
+    const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driverRecord[0].id));
+    const vehicleData = v[0] || null;
 
     const token = createToken({
       id: user.id,
       uid: user.uid,
       email: user.email,
-      role: user.role,
+      role: 'driver',
     });
 
     res.json({
@@ -980,9 +902,9 @@ app.post('/api/auth/driver/login', async (req, res) => {
         email: user.email,
         fullName: user.fullName,
         phone: user.phone,
-        role: user.role,
+        role: 'driver',
       },
-      profile: driverRecord[0] || null,
+      profile: driverRecord[0],
       vehicle: vehicleData,
     });
   } catch (err: any) {
@@ -1794,9 +1716,13 @@ app.post('/api/student/update-destination', authenticateUser, requireStudent, as
   }
 });
 
-// Update student profile
+// Update student profile (strictly disallows role or identity mutation)
 app.put('/api/student/profile', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
   try {
+    if (req.body.role !== undefined || req.body.userId !== undefined || req.body.uid !== undefined) {
+      return res.status(403).json({ error: 'Role or account identity cannot be modified.' });
+    }
+
     const user = req.user!;
     const { fullName, phone, studentIdNumber, gender, homeAddress, pickupArea, latitude, longitude } = req.body;
 
@@ -3151,19 +3077,33 @@ app.get('/api/admin/driver-approvals', authenticateUser, requireAdmin, async (_r
   }
 });
 
-// Pre-approve a driver email
+// Pre-approve a driver email eligibility for Driver Registration
 app.post('/api/admin/approve-driver-email', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const { email, fullName, notes } = req.body;
     if (!email) {
       return res.status(400).json({ error: 'Driver email is required.' });
     }
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
+
+    // Prevent role crossover: existing student or admin emails cannot be whitelisted as drivers
+    const existingUser = await db
+      .select({ id: users.id, role: users.role })
+      .from(users)
+      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+      .limit(1);
+
+    if (existingUser.length > 0 && existingUser[0].role !== 'driver') {
+      return res.status(409).json({
+        error: 'This email belongs to an existing Student or Administrator account and cannot be approved as a driver.',
+      });
+    }
 
     const existing = await db
       .select()
       .from(approvedDriverEmails)
-      .where(eq(approvedDriverEmails.email, cleanEmail));
+      .where(sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`)
+      .limit(1);
 
     let resultRecord;
     if (existing.length > 0) {
@@ -3171,8 +3111,8 @@ app.post('/api/admin/approve-driver-email', authenticateUser, requireAdmin, asyn
         .update(approvedDriverEmails)
         .set({
           status: 'approved',
-          fullName: fullName ? fullName.trim() : existing[0].fullName,
-          notes: notes ? notes.trim() : existing[0].notes,
+          fullName: fullName ? String(fullName).trim() : existing[0].fullName,
+          notes: notes ? String(notes).trim() : existing[0].notes,
         })
         .where(eq(approvedDriverEmails.id, existing[0].id))
         .returning();
@@ -3182,21 +3122,12 @@ app.post('/api/admin/approve-driver-email', authenticateUser, requireAdmin, asyn
         .insert(approvedDriverEmails)
         .values({
           email: cleanEmail,
-          fullName: fullName ? fullName.trim() : null,
-          notes: notes ? notes.trim() : 'Pre-approved by Transport Administration',
+          fullName: fullName ? String(fullName).trim() : null,
+          notes: notes ? String(notes).trim() : 'Pre-approved by Transport Administration',
           status: 'approved',
         })
         .returning();
       resultRecord = inserted;
-    }
-
-    // If driver account already exists, activate driver profile status to approved
-    const existingUser = await db.select().from(users).where(eq(users.email, cleanEmail));
-    if (existingUser.length > 0) {
-      await db
-        .update(driverProfiles)
-        .set({ status: 'approved' })
-        .where(eq(driverProfiles.userId, existingUser[0].id));
     }
 
     res.json({
@@ -3210,7 +3141,7 @@ app.post('/api/admin/approve-driver-email', authenticateUser, requireAdmin, asyn
   }
 });
 
-// Revoke a driver email approval
+// Revoke a driver email approval and suspend matching driver profile/GPS immediately
 app.post('/api/admin/revoke-driver-email', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const { email, id } = req.body;
@@ -3220,12 +3151,34 @@ app.post('/api/admin/revoke-driver-email', authenticateUser, requireAdmin, async
 
     const condition = id
       ? eq(approvedDriverEmails.id, Number(id))
-      : eq(approvedDriverEmails.email, email.toLowerCase().trim());
+      : sql`lower(trim(${approvedDriverEmails.email})) = ${String(email).toLowerCase().trim()}`;
 
-    await db
+    const [revokedRow] = await db
       .update(approvedDriverEmails)
       .set({ status: 'revoked' })
-      .where(condition);
+      .where(condition)
+      .returning();
+
+    if (revokedRow) {
+      const matchedUser = await db
+        .select({ id: users.id, role: users.role })
+        .from(users)
+        .where(sql`lower(trim(${users.email})) = ${revokedRow.email.toLowerCase().trim()}`)
+        .limit(1);
+      if (matchedUser[0]?.role === 'driver') {
+        const [drv] = await db
+          .update(driverProfiles)
+          .set({ status: 'rejected', isAvailable: false })
+          .where(eq(driverProfiles.userId, matchedUser[0].id))
+          .returning();
+        if (drv) {
+          await db
+            .update(driverLocations)
+            .set({ isSharing: false, gpsMode: null, activeTripId: null, updatedAt: new Date() })
+            .where(eq(driverLocations.driverId, drv.id));
+        }
+      }
+    }
 
     res.json({ success: true, message: 'Driver email approval revoked.' });
   } catch (err: any) {
@@ -3234,19 +3187,51 @@ app.post('/api/admin/revoke-driver-email', authenticateUser, requireAdmin, async
   }
 });
 
-// Update driver account status (e.g. approved / rejected / pending_approval)
+// Update driver account status (strictly allows approved / pending_approval / rejected)
 app.post('/api/admin/update-driver-status', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const { driverId, status } = req.body;
     if (!driverId || !status) {
       return res.status(400).json({ error: 'Driver ID and status are required.' });
     }
+    if (status !== 'approved' && status !== 'pending_approval' && status !== 'rejected') {
+      return res.status(400).json({ error: 'Invalid driver status. Allowed: approved, pending_approval, rejected.' });
+    }
+
+    const existingDrv = await db
+      .select({
+        driverId: driverProfiles.id,
+        userId: users.id,
+        userRole: users.role,
+        email: users.email,
+      })
+      .from(driverProfiles)
+      .innerJoin(users, eq(users.id, driverProfiles.userId))
+      .where(eq(driverProfiles.id, Number(driverId)))
+      .limit(1);
+
+    if (existingDrv.length === 0) {
+      return res.status(404).json({ error: 'Driver profile not found.' });
+    }
+    if (existingDrv[0].userRole !== 'driver') {
+      return res.status(403).json({ error: 'Account role mismatch: only Driver accounts can be approved.' });
+    }
 
     const [updated] = await db
       .update(driverProfiles)
-      .set({ status })
+      .set({
+        status,
+        ...(status === 'approved' ? { isAvailable: true } : { isAvailable: false }),
+      })
       .where(eq(driverProfiles.id, Number(driverId)))
       .returning();
+
+    if (status !== 'approved') {
+      await db
+        .update(driverLocations)
+        .set({ isSharing: false, gpsMode: null, activeTripId: null, updatedAt: new Date() })
+        .where(eq(driverLocations.driverId, Number(driverId)));
+    }
 
     res.json({
       success: true,
@@ -3608,17 +3593,13 @@ async function startServer() {
     try {
       const urlObj = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
       const token = urlObj.searchParams.get('token');
-      const uidParam = urlObj.searchParams.get('uid');
 
       let resolvedUid: string | null = null;
       if (token) {
         const verified = verifyToken(token);
-        if (verified) {
+        if (verified?.uid) {
           resolvedUid = verified.uid;
         }
-      }
-      if (!resolvedUid && uidParam) {
-        resolvedUid = uidParam;
       }
 
       if (!resolvedUid) {

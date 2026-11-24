@@ -22,6 +22,7 @@ import {
 import { User, OverviewStats } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
 import { formatDisplayEmail, formatDisplayName } from '../utils/formatters.ts';
+import { getAuthHeaders } from '../utils/authHeaders.ts';
 
 interface AdminDashboardProps {
   currentUser: User;
@@ -80,7 +81,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
   const loadDriverApprovals = async () => {
     try {
       const res = await fetch('/api/admin/driver-approvals', {
-        headers: { 'x-uniride-user': 'admin-uniride-001' },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -101,10 +102,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     try {
       const res = await fetch('/api/admin/approve-driver-email', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': 'admin-uniride-001',
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           email: whitelistEmailInput.trim(),
           fullName: whitelistNameInput.trim(),
@@ -130,10 +128,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     try {
       const res = await fetch('/api/admin/revoke-driver-email', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': 'admin-uniride-001',
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ email }),
       });
       if (res.ok) {
@@ -150,10 +145,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     try {
       const res = await fetch('/api/admin/update-driver-status', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': 'admin-uniride-001',
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ driverId, status }),
       });
       if (res.ok) {
@@ -172,7 +164,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     try {
       // 1. Overview stats
       const statsRes = await fetch(`/api/admin/overview?date=${date}`, {
-        headers: { 'x-uniride-user': 'admin-uniride-001' },
+        headers: getAuthHeaders(),
       });
       if (statsRes.ok) {
         const statsData = await statsRes.json();
@@ -183,7 +175,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
       // 2. Students
       const studentsRes = await fetch(`/api/admin/students?date=${date}`, {
-        headers: { 'x-uniride-user': 'admin-uniride-001' },
+        headers: getAuthHeaders(),
       });
       if (studentsRes.ok) {
         setStudents(await studentsRes.json());
@@ -191,7 +183,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
       // 3. Drivers
       const driversRes = await fetch(`/api/admin/drivers`, {
-        headers: { 'x-uniride-user': 'admin-uniride-001' },
+        headers: getAuthHeaders(),
       });
       if (driversRes.ok) {
         setDrivers(await driversRes.json());
@@ -199,7 +191,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
       // 4. Scheduled Trips
       const tripsRes = await fetch(`/api/admin/trips?date=${date}`, {
-        headers: { 'x-uniride-user': 'admin-uniride-001' },
+        headers: getAuthHeaders(),
       });
       if (tripsRes.ok) {
         const tripsData = await tripsRes.json();
@@ -208,7 +200,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
       // 5. Live Fleet Map Data
       const fleetRes = await fetch(`/api/admin/fleet-live`, {
-        headers: { 'x-uniride-user': 'admin-uniride-001' },
+        headers: getAuthHeaders(),
       });
       if (fleetRes.ok) {
         setFleetLive(await fleetRes.json());
@@ -237,10 +229,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     try {
       const res = await fetch('/api/admin/run-assignment', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': 'admin-uniride-001',
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ date: selectedDate }),
       });
 
@@ -263,10 +252,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     try {
       const res = await fetch(`/api/admin/trips/${reassignModalTrip.id}/reassign-driver`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': 'admin-uniride-001',
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ driverId: selectedNewDriverId }),
       });
 
@@ -285,10 +271,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     try {
       const res = await fetch('/api/admin/students', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': 'admin-uniride-001',
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(newStudentForm),
       });
 
@@ -318,7 +301,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     try {
       const res = await fetch(`/api/admin/students/${id}`, {
         method: 'DELETE',
-        headers: { 'x-uniride-user': 'admin-uniride-001' },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         loadAllData(selectedDate);
@@ -1106,10 +1089,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                               setWhitelistEmailInput(item.email);
                               await fetch('/api/admin/approve-driver-email', {
                                 method: 'POST',
-                                headers: {
-                                  'Content-Type': 'application/json',
-                                  'x-uniride-user': 'admin-uniride-001',
-                                },
+                                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                                 body: JSON.stringify({ email: item.email }),
                               });
                               await loadDriverApprovals();

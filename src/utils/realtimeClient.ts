@@ -31,9 +31,9 @@ export function useRealtimeSync(uid: string | undefined, onSync: () => void) {
         localStorage.getItem('rove_auth_token') ||
         localStorage.getItem('uniride_auth_token') ||
         '';
+      if (!token) return;
       const params = new URLSearchParams();
-      if (token) params.set('token', token);
-      params.set('uid', uid);
+      params.set('token', token);
 
       const wsUrl = `${protocol}//${window.location.host}/ws?${params.toString()}`;
       try {

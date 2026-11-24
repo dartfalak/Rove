@@ -31,6 +31,7 @@ import { useRealtimeSync } from '../utils/realtimeClient.ts';
 import { formatDisplayEmail, formatDisplayName } from '../utils/formatters.ts';
 import { driverGpsSession, GpsMode, GpsSessionSnapshot } from '../utils/gpsSession.ts';
 import { calculatePickupTimeOneHourBefore } from '../utils/rideScheduleHelper.ts';
+import { getAuthHeaders } from '../utils/authHeaders.ts';
 
 interface DriverDashboardProps {
   currentUser: User;
@@ -107,7 +108,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   const fetchDriverData = async (date: string) => {
     try {
       const res = await fetch(`/api/driver/dashboard?date=${date}`, {
-        headers: { 'x-uniride-user': currentUser.uid },
+        headers: getAuthHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -177,10 +178,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     try {
       const res = await fetch('/api/driver/toggle-availability', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ isAvailable: nextState }),
       });
       if (res.ok) {
@@ -202,10 +200,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     try {
       const res = await fetch('/api/driver/accept-ride', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ scheduleId }),
       });
       const data = await res.json().catch(() => ({}));
@@ -403,10 +398,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     try {
       const res = await fetch(`/api/driver/trips/${tripId}/start`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(
           effectiveCoords
             ? { latitude: effectiveCoords.lat, longitude: effectiveCoords.lng, heading: 0, speed: 0 }
@@ -436,10 +428,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     try {
       const res = await fetch(`/api/driver/trips/${tripId}/complete`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -465,10 +454,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     try {
       const res = await fetch(`/api/driver/assignments/${assignmentId}/status`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ status: 'approaching' }),
       });
       const data = await res.json().catch(() => ({}));
@@ -516,10 +502,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     try {
       const res = await fetch('/api/driver/vehicle', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ registrationNumber }),
       });
       const data = await res.json().catch(() => ({}));
@@ -546,9 +529,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
     try {
       const res = await fetch('/api/driver/vehicle', {
         method: 'DELETE',
-        headers: {
-          'x-uniride-user': currentUser.uid,
-        },
+        headers: getAuthHeaders(),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

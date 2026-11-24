@@ -134,7 +134,7 @@ class DriverGpsSessionController {
     }
   }
 
-  private authHeaders(uid: string, explicitToken?: string): Record<string, string> {
+  private authHeaders(_uid: string, explicitToken?: string): Record<string, string> {
     const token =
       explicitToken ||
       (typeof window !== 'undefined' &&
@@ -142,7 +142,6 @@ class DriverGpsSessionController {
       '';
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'x-uniride-user': uid,
     };
     if (token) headers.Authorization = `Bearer ${token}`;
     return headers;

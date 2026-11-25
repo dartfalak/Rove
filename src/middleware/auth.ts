@@ -2,13 +2,13 @@ import { Request, Response, NextFunction } from 'express';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
 import { approvedDriverEmails, driverProfiles, studentProfiles, users } from '../db/schema.ts';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { verifyToken } from '../server/authHelper.ts';
 
 export interface AppUser {
   id: number;
   uid: string;
-  email: string;
+  email: string | null;
   fullName: string;
   phone: string;
   role: 'student' | 'driver' | 'admin';
@@ -174,24 +174,26 @@ export const requireDriver = async (
         error: 'Your driver account registration has been rejected by the administrator.',
       });
     }
-    if (driverStatus !== 'approved' && driverStatus !== 'active') {
+    if (driverStatus !== 'approved') {
       return res.status(403).json({
         error: 'Access denied: Driver account is not approved.',
       });
     }
 
-    // Verify driver email remains approved in administrator whitelist
-    const cleanEmail = req.user.email.toLowerCase().trim();
-    const whitelist = await db
-      .select()
-      .from(approvedDriverEmails)
-      .where(sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`)
-      .limit(1);
+    // If driver has an email, ensure it has not been explicitly revoked by administrator
+    const cleanEmail = (req.user.email || '').toLowerCase().trim();
+    if (cleanEmail) {
+      const whitelist = await db
+        .select()
+        .from(approvedDriverEmails)
+        .where(sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`)
+        .limit(1);
 
-    if (whitelist.length === 0 || whitelist[0].status !== 'approved') {
-      return res.status(403).json({
-        error: 'Access denied: Driver authorization has been revoked or is missing administrator approval.',
-      });
+      if (whitelist.length > 0 && whitelist[0].status === 'revoked') {
+        return res.status(403).json({
+          error: 'Access denied: Driver authorization has been revoked by the administrator.',
+        });
+      }
     }
 
     return next();
@@ -201,9 +203,35 @@ export const requireDriver = async (
   }
 };
 
-export const requireAdmin = (req: AuthRequest, res: Response, next: NextFunction) => {
+export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
   if (!req.user || req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Access denied: Admin access only' });
   }
-  next();
+
+  try {
+    const conflictingStudent = await db
+      .select({ id: studentProfiles.id })
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, req.user.id))
+      .limit(1);
+
+    if (conflictingStudent.length > 0) {
+      return res.status(403).json({ error: 'Access denied: Conflicting account role detected' });
+    }
+
+    const activeDriverProfile = await db
+      .select({ id: driverProfiles.id })
+      .from(driverProfiles)
+      .where(and(eq(driverProfiles.userId, req.user.id), ne(driverProfiles.status, 'inactive')))
+      .limit(1);
+
+    if (activeDriverProfile.length > 0) {
+      return res.status(403).json({ error: 'Access denied: Conflicting driver role detected' });
+    }
+
+    return next();
+  } catch (err) {
+    console.error('Error verifying admin authorization:', err);
+    return res.status(500).json({ error: 'Authorization check failed' });
+  }
 };

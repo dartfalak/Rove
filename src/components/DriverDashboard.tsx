@@ -819,10 +819,14 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           </h1>
 
           <div className="text-slate-600 dark:text-slate-300 text-sm mt-2 flex flex-wrap items-center gap-4">
-            <span className="lowercase text-slate-800 dark:text-slate-200 font-medium">
-              {formatDisplayEmail(currentUser.email)}
-            </span>
-            <span>•</span>
+            {formatDisplayEmail(currentUser.email) && (
+              <>
+                <span className="lowercase text-slate-800 dark:text-slate-200 font-medium">
+                  {formatDisplayEmail(currentUser.email)}
+                </span>
+                <span>•</span>
+              </>
+            )}
             <span className="flex items-center gap-1.5">
               <Shield className="w-4 h-4 text-indigo-600 dark:text-indigo-400" /> License:{' '}
               <strong className="text-slate-900 dark:text-white">{driverProfile?.licenseNumber || 'Active'}</strong>

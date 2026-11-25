@@ -3,6 +3,7 @@ import {
   Car,
   GraduationCap,
   LogOut,
+  Shield,
 } from 'lucide-react';
 import { User } from './types.ts';
 import { WelcomeAuth } from './components/WelcomeAuth.tsx';
@@ -158,14 +159,16 @@ function AppContent() {
             data-testid="header-right-controls"
             className="ml-auto flex items-center justify-end gap-2.5 sm:gap-3.5 min-w-0 shrink-0"
           >
-            {/* 1. User Email Address */}
-            <span
-              data-testid="header-user-email"
-              title={formatDisplayEmail(currentUser.email)}
-              className="hidden sm:inline-flex items-center text-xs font-medium text-slate-500 dark:text-slate-400 lowercase truncate max-w-[150px] md:max-w-[220px] lg:max-w-[280px] pr-2.5 border-r border-slate-200 dark:border-slate-700/80"
-            >
-              {formatDisplayEmail(currentUser.email)}
-            </span>
+            {/* 1. User Email or Phone */}
+            {(formatDisplayEmail(currentUser.email) || currentUser.phone) && (
+              <span
+                data-testid="header-user-email"
+                title={formatDisplayEmail(currentUser.email) || currentUser.phone}
+                className="hidden sm:inline-flex items-center text-xs font-medium text-slate-500 dark:text-slate-400 lowercase truncate max-w-[150px] md:max-w-[220px] lg:max-w-[280px] pr-2.5 border-r border-slate-200 dark:border-slate-700/80"
+              >
+                {formatDisplayEmail(currentUser.email) || currentUser.phone}
+              </span>
+            )}
 
             {/* 2. User Name / Profile & Profile Icon */}
             <div
@@ -183,10 +186,12 @@ function AppContent() {
                     ? 'bg-emerald-600 text-white'
                     : 'bg-purple-600 text-white'
                 }`}
-                title={`${formatDisplayName(currentUser.fullName)} (${formatDisplayEmail(currentUser.email)})`}
+                title={`${formatDisplayName(currentUser.fullName)}${formatDisplayEmail(currentUser.email) ? ` (${formatDisplayEmail(currentUser.email)})` : ''}`}
               >
                 {currentUser.role === 'student' ? (
                   <GraduationCap className="w-5 h-5" />
+                ) : currentUser.role === 'admin' ? (
+                  <Shield className="w-5 h-5" />
                 ) : (
                   <Car className="w-5 h-5" />
                 )}

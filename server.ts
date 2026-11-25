@@ -145,7 +145,7 @@ async function broadcastAllDriversIncomingSync(reason: string) {
     const allDrivers = await db
       .select({ userId: driverProfiles.userId })
       .from(driverProfiles)
-      .where(or(eq(driverProfiles.status, 'approved'), eq(driverProfiles.status, 'active')));
+      .where(eq(driverProfiles.status, 'approved'));
     notifyUserIds(
       allDrivers.map((d) => d.userId),
       { type: 'sync:refresh', reason, timestamp: Date.now() }
@@ -597,7 +597,15 @@ app.post('/api/auth/student/login', async (req, res) => {
   }
 });
 
-// Driver Sign-Up (requires admin-approved email eligibility, blocks existing student/admin accounts, creates account in pending_approval status)
+function normalizePhoneDigits(phone: string): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.startsWith('92') && digits.length >= 12) return digits.slice(0, 12);
+  if (digits.startsWith('0') && digits.length === 11) return `92${digits.slice(1)}`;
+  if (digits.startsWith('3') && digits.length === 10) return `92${digits}`;
+  return digits;
+}
+
+// Driver Sign-Up (email optional, strictly assigns role = 'driver', creates account in pending_approval status)
 app.post('/api/auth/driver/register', async (req, res) => {
   try {
     if (await hasExistingAuthenticatedSession(req)) {
@@ -623,15 +631,16 @@ app.post('/api/auth/driver/register', async (req, res) => {
       vehicleCapacity,
     } = req.body;
 
-    if (!fullName || !email || !password || !licenseNumber || !phone) {
+    if (!fullName || !password || !licenseNumber || !phone) {
       return res.status(400).json({
-        error: 'Full name, email, password, license number, and phone number are required.',
+        error: 'Full name, phone number, license number, and password are required.',
       });
     }
 
-    const cleanEmail = String(email).toLowerCase().trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    const rawEmail = typeof email === 'string' ? email.trim() : '';
+    const cleanEmail = rawEmail ? rawEmail.toLowerCase() : null;
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address or leave email blank.' });
     }
 
     const phoneCheck = validatePakistaniPhone(phone);
@@ -643,38 +652,32 @@ app.post('/api/auth/driver/register', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
 
-    // Prevent existing student/admin/driver accounts from re-registering or switching roles
-    const existingUsers = await db
-      .select({ id: users.id, role: users.role })
-      .from(users)
-      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
-      .limit(1);
+    if (cleanEmail) {
+      // Prevent existing student/admin/driver accounts from re-registering or switching roles
+      const existingUsers = await db
+        .select({ id: users.id, role: users.role })
+        .from(users)
+        .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+        .limit(1);
 
-    if (existingUsers.length > 0) {
-      if (existingUsers[0].role !== 'driver') {
-        return res.status(403).json({
-          error: 'This email belongs to an existing Student or Administrator account. Role switching is not permitted.',
-        });
+      if (existingUsers.length > 0) {
+        if (existingUsers[0].role !== 'driver') {
+          return res.status(403).json({
+            error: 'This email belongs to an existing Student or Administrator account. Role switching is not permitted.',
+          });
+        }
+        return res.status(409).json({ error: 'A Driver account with this email already exists.' });
       }
-      return res.status(409).json({ error: 'A Driver account with this email already exists.' });
     }
 
-    // Validate driver eligibility against administrator whitelist before creating the account
-    const approvalCheck = await db
-      .select()
-      .from(approvedDriverEmails)
-      .where(
-        and(
-          sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`,
-          eq(approvedDriverEmails.status, 'approved')
-        )
-      )
-      .limit(1);
-
-    if (approvalCheck.length === 0) {
-      return res.status(403).json({
-        error: 'Driver registration is restricted. An administrator-approved email address or invitation is required.',
-      });
+    // Prevent duplicate driver phone registration
+    const targetDigits = normalizePhoneDigits(phoneCheck.formatted);
+    const existingDriversPhones = await db
+      .select({ id: users.id, phone: users.phone })
+      .from(users)
+      .where(eq(users.role, 'driver'));
+    if (existingDriversPhones.some((d) => normalizePhoneDigits(d.phone) === targetDigits)) {
+      return res.status(409).json({ error: 'A Driver account with this phone number already exists.' });
     }
 
     const cleanRegNumber =
@@ -697,39 +700,23 @@ app.post('/api/auth/driver/register', async (req, res) => {
     const cleanCapacity = Number(vehicleCapacity);
 
     const created = await db.transaction(async (tx) => {
-      const duplicateCheck = await tx
-        .select({ id: users.id, role: users.role })
-        .from(users)
-        .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
-        .limit(1);
-      if (duplicateCheck.length > 0) {
-        if (duplicateCheck[0].role !== 'driver') {
-          throw Object.assign(
-            new Error('This email belongs to an existing Student or Administrator account. Role switching is not permitted.'),
-            { statusCode: 403 }
-          );
+      if (cleanEmail) {
+        const duplicateCheck = await tx
+          .select({ id: users.id, role: users.role })
+          .from(users)
+          .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+          .limit(1);
+        if (duplicateCheck.length > 0) {
+          if (duplicateCheck[0].role !== 'driver') {
+            throw Object.assign(
+              new Error('This email belongs to an existing Student or Administrator account. Role switching is not permitted.'),
+              { statusCode: 403 }
+            );
+          }
+          throw Object.assign(new Error('A Driver account with this email already exists.'), {
+            statusCode: 409,
+          });
         }
-        throw Object.assign(new Error('A Driver account with this email already exists.'), {
-          statusCode: 409,
-        });
-      }
-
-      // Re-verify whitelist inside transaction
-      const whitelist = await tx
-        .select()
-        .from(approvedDriverEmails)
-        .where(
-          and(
-            sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`,
-            eq(approvedDriverEmails.status, 'approved')
-          )
-        )
-        .limit(1);
-      if (whitelist.length === 0) {
-        throw Object.assign(
-          new Error('Driver registration is restricted. An administrator-approved email address or invitation is required.'),
-          { statusCode: 403 }
-        );
       }
 
       const [newUser] = await tx
@@ -805,35 +792,50 @@ app.post('/api/auth/driver/register', async (req, res) => {
   }
 });
 
-// Driver Login (enforces database role === 'driver', profile consistency, and administrator approval)
+// Driver Login (supports Phone Number OR Email, enforces database role === 'driver', profile consistency, and administrator approval)
 app.post('/api/auth/driver/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required.' });
+    const rawIdentifier = String(req.body?.identifier ?? req.body?.email ?? req.body?.phone ?? '').trim();
+    const password = req.body?.password;
+    if (!rawIdentifier || !password) {
+      return res.status(400).json({ error: 'Phone number or email and password are required.' });
     }
 
-    const cleanEmail = String(email).toLowerCase().trim();
-    const foundUsers = await db
-      .select()
-      .from(users)
-      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
-      .limit(1);
+    let foundUsers: (typeof users.$inferSelect)[] = [];
+    if (rawIdentifier.includes('@')) {
+      const cleanEmail = rawIdentifier.toLowerCase();
+      foundUsers = await db
+        .select()
+        .from(users)
+        .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+        .limit(1);
+    } else {
+      const targetDigits = normalizePhoneDigits(rawIdentifier);
+      const driverCandidates = await db
+        .select()
+        .from(users)
+        .where(eq(users.role, 'driver'));
+      foundUsers = driverCandidates.filter(
+        (u) =>
+          (targetDigits && normalizePhoneDigits(u.phone) === targetDigits) ||
+          u.phone.trim() === rawIdentifier
+      );
+    }
 
     if (foundUsers.length === 0) {
-      return res.status(401).json({ error: 'Invalid driver email or password.' });
+      return res.status(401).json({ error: 'Invalid driver credentials.' });
     }
 
     const user = foundUsers[0];
     if (user.role !== 'driver') {
       return res
         .status(403)
-        .json({ error: 'This account is not registered as a Driver. Please use the Student login.' });
+        .json({ error: 'This account is not registered as a Driver. Please use the appropriate portal.' });
     }
 
     const isMatch = verifyPassword(password, user.passwordHash || '');
     if (!isMatch) {
-      return res.status(401).json({ error: 'Invalid driver email or password.' });
+      return res.status(401).json({ error: 'Invalid driver credentials.' });
     }
 
     const conflictingStudent = await db
@@ -866,21 +868,24 @@ app.post('/api/auth/driver/login', async (req, res) => {
         error: 'Your driver account registration has been rejected by the administrator.',
       });
     }
-    if (driverStatus !== 'approved' && driverStatus !== 'active') {
+    if (driverStatus !== 'approved') {
       return res.status(403).json({
         error: 'Access denied: Driver account is not approved.',
       });
     }
 
-    const whitelistRows = await db
-      .select()
-      .from(approvedDriverEmails)
-      .where(sql`lower(trim(${approvedDriverEmails.email})) = ${user.email.toLowerCase().trim()}`)
-      .limit(1);
-    if (whitelistRows.length === 0 || whitelistRows[0].status !== 'approved') {
-      return res.status(403).json({
-        error: 'Your driver authorization has been revoked or is missing administrator approval.',
-      });
+    const cleanEmail = (user.email || '').toLowerCase().trim();
+    if (cleanEmail) {
+      const whitelistRows = await db
+        .select()
+        .from(approvedDriverEmails)
+        .where(sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`)
+        .limit(1);
+      if (whitelistRows.length > 0 && whitelistRows[0].status === 'revoked') {
+        return res.status(403).json({
+          error: 'Your driver authorization has been revoked by the administrator.',
+        });
+      }
     }
 
     const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driverRecord[0].id));
@@ -910,6 +915,273 @@ app.post('/api/auth/driver/login', async (req, res) => {
   } catch (err: any) {
     console.error('Driver login error:', err);
     res.status(500).json({ error: 'Authentication service temporarily unavailable. Please try again.' });
+  }
+});
+
+// ==========================================
+// ADMIN AUTHENTICATION & PRIMARY ADMIN SETUP
+// ==========================================
+
+function constantTimeStringMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+// Public status check indicating whether primary Admin credentials still need to be claimed
+app.get('/api/auth/admin/setup-status', async (_req, res) => {
+  try {
+    const claimedAdmins = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.role, 'admin'), sql`${users.passwordHash} IS NOT NULL`))
+      .limit(1);
+
+    res.json({
+      isSetupRequired: claimedAdmins.length === 0,
+      requiresSetupSecret: Boolean(process.env.ADMIN_SETUP_SECRET?.trim()),
+    });
+  } catch (err) {
+    console.error('Admin setup-status error:', err);
+    res.status(500).json({ error: 'Failed to check admin setup status' });
+  }
+});
+
+// Restricted one-time Primary Admin Setup (verifies account ownership before granting Admin role; locks permanently once claimed)
+app.post('/api/auth/admin/setup', async (req, res) => {
+  try {
+    const { email, currentPassword, newAdminPassword, fullName, setupSecret } = req.body || {};
+
+    if (!email || !currentPassword) {
+      return res.status(400).json({
+        error: 'Account email and current account password are required to verify ownership.',
+      });
+    }
+
+    const cleanEmail = String(email).toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    if (newAdminPassword && String(newAdminPassword).length < 6) {
+      return res.status(400).json({ error: 'New Admin password must be at least 6 characters.' });
+    }
+
+    const configuredSecret = process.env.ADMIN_SETUP_SECRET?.trim() || '';
+    if (configuredSecret) {
+      if (!setupSecret || !constantTimeStringMatch(String(setupSecret).trim(), configuredSecret)) {
+        return res.status(403).json({ error: 'Invalid Admin setup secret.' });
+      }
+    } else {
+      // Without an explicit setup secret, only the designated owner email can claim primary Admin after verifying account password
+      const designatedOwnerEmail = (process.env.PRIMARY_ADMIN_EMAIL || 'syntaxerror395@gmail.com')
+        .toLowerCase()
+        .trim();
+      if (cleanEmail !== designatedOwnerEmail) {
+        return res.status(403).json({
+          error: 'Only the designated Rove owner account can claim Primary Admin access.',
+        });
+      }
+    }
+
+    const claimedUser = await db.transaction(async (tx) => {
+      const existingClaimedAdmins = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.role, 'admin'), sql`${users.passwordHash} IS NOT NULL`))
+        .limit(1);
+
+      if (existingClaimedAdmins.length > 0) {
+        throw Object.assign(new Error('Primary Admin has already been configured.'), {
+          statusCode: 403,
+        });
+      }
+
+      const foundUsers = await tx
+        .select()
+        .from(users)
+        .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+        .limit(1);
+
+      if (foundUsers.length > 0) {
+        const targetUser = foundUsers[0];
+        if (!targetUser.passwordHash) {
+          if (!configuredSecret) {
+            throw Object.assign(
+              new Error('Ownership verification requires an existing account with a verified password.'),
+              { statusCode: 401 }
+            );
+          }
+        } else if (!verifyPassword(String(currentPassword), targetUser.passwordHash)) {
+          throw Object.assign(
+            new Error('Account ownership verification failed: incorrect password.'),
+            { statusCode: 401 }
+          );
+        }
+
+        const nextPasswordHash = newAdminPassword
+          ? hashPassword(String(newAdminPassword))
+          : targetUser.passwordHash || hashPassword(String(currentPassword));
+
+        const [updatedAdmin] = await tx
+          .update(users)
+          .set({
+            role: 'admin',
+            passwordHash: nextPasswordHash,
+            ...(fullName && String(fullName).trim() ? { fullName: String(fullName).trim() } : {}),
+          })
+          .where(eq(users.id, targetUser.id))
+          .returning();
+
+        // Keep Admin strictly separate from Driver/Student roles while preserving historical trips & vehicles
+        const legacyDriver = await tx
+          .select({ id: driverProfiles.id })
+          .from(driverProfiles)
+          .where(eq(driverProfiles.userId, targetUser.id));
+
+        if (legacyDriver.length > 0) {
+          await tx
+            .update(driverProfiles)
+            .set({ status: 'inactive', isAvailable: false })
+            .where(eq(driverProfiles.userId, targetUser.id));
+
+          await tx
+            .update(driverLocations)
+            .set({ isSharing: false, gpsMode: null, activeTripId: null, updatedAt: new Date() })
+            .where(eq(driverLocations.driverId, legacyDriver[0].id));
+        }
+
+        await tx
+          .update(approvedDriverEmails)
+          .set({ status: 'revoked' })
+          .where(sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`);
+
+        return updatedAdmin;
+      }
+
+      // Only permit creating a brand-new Admin account when ADMIN_SETUP_SECRET is verified
+      if (!configuredSecret) {
+        throw Object.assign(
+          new Error('Existing owner account not found for ownership verification.'),
+          { statusCode: 404 }
+        );
+      }
+
+      const [newAdmin] = await tx
+        .insert(users)
+        .values({
+          uid: `admin-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          email: cleanEmail,
+          fullName: fullName ? String(fullName).trim() : 'Rove Primary Admin',
+          phone: '',
+          role: 'admin',
+          passwordHash: hashPassword(String(newAdminPassword || currentPassword)),
+        })
+        .returning();
+
+      return newAdmin;
+    });
+
+    const token = createToken({
+      id: claimedUser.id,
+      uid: claimedUser.uid,
+      email: claimedUser.email,
+      role: 'admin',
+    });
+
+    res.json({
+      success: true,
+      message: 'Primary Admin access verified and activated.',
+      token,
+      user: {
+        id: claimedUser.id,
+        uid: claimedUser.uid,
+        email: claimedUser.email,
+        fullName: claimedUser.fullName,
+        phone: claimedUser.phone,
+        role: 'admin',
+      },
+    });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    console.error('Primary Admin setup error:', err);
+    res.status(500).json({ error: 'Failed to complete Primary Admin setup.' });
+  }
+});
+
+// Admin Login (strictly enforces database role === 'admin' and verified password)
+app.post('/api/auth/admin/login', async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Admin email and password are required.' });
+    }
+
+    const cleanEmail = String(email).toLowerCase().trim();
+    const foundUsers = await db
+      .select()
+      .from(users)
+      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+      .limit(1);
+
+    if (foundUsers.length === 0) {
+      return res.status(401).json({ error: 'Invalid administrator credentials.' });
+    }
+
+    const user = foundUsers[0];
+    if (user.role !== 'admin') {
+      return res.status(403).json({
+        error: 'Access denied: This account does not have Administrator privileges.',
+      });
+    }
+
+    if (!user.passwordHash || !verifyPassword(String(password), user.passwordHash)) {
+      return res.status(401).json({ error: 'Invalid administrator credentials.' });
+    }
+
+    const conflictingStudent = await db
+      .select({ id: studentProfiles.id })
+      .from(studentProfiles)
+      .where(eq(studentProfiles.userId, user.id))
+      .limit(1);
+    if (conflictingStudent.length > 0) {
+      return res.status(403).json({ error: 'Access denied: Conflicting student role detected.' });
+    }
+
+    const activeDriver = await db
+      .select({ id: driverProfiles.id })
+      .from(driverProfiles)
+      .where(and(eq(driverProfiles.userId, user.id), ne(driverProfiles.status, 'inactive')))
+      .limit(1);
+    if (activeDriver.length > 0) {
+      return res.status(403).json({ error: 'Access denied: Conflicting driver role detected.' });
+    }
+
+    const token = createToken({
+      id: user.id,
+      uid: user.uid,
+      email: user.email,
+      role: 'admin',
+    });
+
+    res.json({
+      message: 'Admin login successful.',
+      token,
+      user: {
+        id: user.id,
+        uid: user.uid,
+        email: user.email,
+        fullName: user.fullName,
+        phone: user.phone,
+        role: 'admin',
+      },
+    });
+  } catch (err: any) {
+    console.error('Admin login error:', err);
+    res.status(500).json({ error: 'Authentication service temporarily unavailable.' });
   }
 });
 
@@ -1719,7 +1991,13 @@ app.post('/api/student/update-destination', authenticateUser, requireStudent, as
 // Update student profile (strictly disallows role or identity mutation)
 app.put('/api/student/profile', authenticateUser, requireStudent, async (req: AuthRequest, res) => {
   try {
-    if (req.body.role !== undefined || req.body.userId !== undefined || req.body.uid !== undefined) {
+    if (
+      req.body.role !== undefined ||
+      req.body.userId !== undefined ||
+      req.body.uid !== undefined ||
+      req.body.isAdmin !== undefined ||
+      req.body.isDriver !== undefined
+    ) {
       return res.status(403).json({ error: 'Role or account identity cannot be modified.' });
     }
 
@@ -3063,11 +3341,13 @@ app.get('/api/admin/driver-approvals', authenticateUser, requireAdmin, async (_r
         licenseNumber: driverProfiles.licenseNumber,
         status: driverProfiles.status,
         isAvailable: driverProfiles.isAvailable,
+        createdAt: driverProfiles.createdAt,
         vehicle: vehicles,
       })
       .from(driverProfiles)
       .innerJoin(users, eq(users.id, driverProfiles.userId))
       .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+      .where(ne(driverProfiles.status, 'inactive'))
       .orderBy(driverProfiles.id);
 
     res.json({ whitelist, registeredDrivers });
@@ -3226,6 +3506,22 @@ app.post('/api/admin/update-driver-status', authenticateUser, requireAdmin, asyn
       .where(eq(driverProfiles.id, Number(driverId)))
       .returning();
 
+    // Sync whitelist status if driver has an email
+    const drvEmail = (existingDrv[0].email || '').toLowerCase().trim();
+    if (drvEmail) {
+      if (status === 'approved') {
+        await db
+          .update(approvedDriverEmails)
+          .set({ status: 'approved' })
+          .where(sql`lower(trim(${approvedDriverEmails.email})) = ${drvEmail}`);
+      } else if (status === 'rejected') {
+        await db
+          .update(approvedDriverEmails)
+          .set({ status: 'revoked' })
+          .where(sql`lower(trim(${approvedDriverEmails.email})) = ${drvEmail}`);
+      }
+    }
+
     if (status !== 'approved') {
       await db
         .update(driverLocations)
@@ -3250,7 +3546,12 @@ app.get('/api/admin/overview', authenticateUser, requireAdmin, async (req, res) 
     const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
 
     const totalStudentsCount = await db.select().from(studentProfiles);
-    const totalDriversCount = await db.select().from(driverProfiles);
+    const activeDriverProfiles = await db
+      .select()
+      .from(driverProfiles)
+      .where(ne(driverProfiles.status, 'inactive'));
+    const allVehicles = await db.select().from(vehicles);
+    const allDriverLocs = await db.select().from(driverLocations);
     const activeTripsCount = await db.select().from(trips).where(eq(trips.tripDate, dateStr));
     const scheduledRidesCount = await db.select().from(dailySchedules).where(eq(dailySchedules.scheduleDate, dateStr));
 
@@ -3262,12 +3563,30 @@ app.get('/api/admin/overview', authenticateUser, requireAdmin, async (req, res) 
       if (r.dropoffTiming) dropoffStats[r.dropoffTiming] = (dropoffStats[r.dropoffTiming] || 0) + 1;
     }
 
+    const activeDriverIds = new Set(activeDriverProfiles.map((d) => d.id));
+    const totalFleetCapacity = allVehicles
+      .filter((v) => v.driverId && activeDriverIds.has(v.driverId))
+      .reduce((acc, v) => acc + (v.capacity || 14), 0);
+
+    const activeSharingDrivers = allDriverLocs.filter((loc) => isDriverLocationLiveAndFresh(loc)).length;
+    const pendingDriversCount = activeDriverProfiles.filter((d) => d.status === 'pending_approval').length;
+    const approvedDriversCount = activeDriverProfiles.filter((d) => d.status === 'approved').length;
+    const rejectedDriversCount = activeDriverProfiles.filter((d) => d.status === 'rejected').length;
+
     res.json({
       stats: {
         totalStudents: totalStudentsCount.length,
-        totalDrivers: totalDriversCount.length,
+        totalDrivers: approvedDriversCount,
+        totalVehicles: allVehicles.filter((v) => v.driverId && activeDriverIds.has(v.driverId)).length,
+        totalFleetCapacity,
+        activeDailySchedules: scheduledRidesCount.length,
+        scheduledTrips: activeTripsCount.length,
         activeTrips: activeTripsCount.length,
         totalRidesToday: scheduledRidesCount.length,
+        activeSharingDrivers,
+        pendingDriversCount,
+        approvedDriversCount,
+        rejectedDriversCount,
       },
       pickupTimingStats: pickupStats,
       dropoffTimingStats: dropoffStats,
@@ -3275,6 +3594,109 @@ app.get('/api/admin/overview', authenticateUser, requireAdmin, async (req, res) 
   } catch (err: any) {
     console.error('Admin overview error:', err);
     res.status(500).json({ error: 'Failed to fetch admin overview' });
+  }
+});
+
+// Admin Ride Bookings & Activity
+app.get('/api/admin/bookings', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
+    const rows = await db
+      .select({
+        schedule: dailySchedules,
+        student: studentProfiles,
+        user: users,
+      })
+      .from(dailySchedules)
+      .innerJoin(studentProfiles, eq(studentProfiles.id, dailySchedules.studentId))
+      .innerJoin(users, eq(users.id, studentProfiles.userId))
+      .orderBy(desc(dailySchedules.createdAt))
+      .limit(50);
+
+    const formatted = rows.map((r) => ({
+      id: r.schedule.id,
+      scheduleDate: r.schedule.scheduleDate,
+      isSelectedDate: r.schedule.scheduleDate === dateStr,
+      classStartTime: r.schedule.classStartTime || r.schedule.pickupTiming,
+      pickupTiming: r.schedule.pickupTiming,
+      dropoffTiming: r.schedule.dropoffTiming,
+      pickupArea: r.schedule.pickupArea,
+      pickupAddress: r.schedule.pickupAddress,
+      destinationAddress: r.schedule.destinationAddress,
+      status: r.schedule.status,
+      createdAt: r.schedule.createdAt,
+      student: {
+        id: r.student.id,
+        studentIdNumber: r.student.studentIdNumber,
+        fullName: r.user.fullName,
+        phone: r.user.phone,
+        email: r.user.email,
+      },
+    }));
+
+    res.json(formatted);
+  } catch (err: any) {
+    console.error('Admin bookings error:', err);
+    res.status(500).json({ error: 'Failed to fetch bookings' });
+  }
+});
+
+// Admin Users Management (read + non-admin removal)
+app.get('/api/admin/users', authenticateUser, requireAdmin, async (_req, res) => {
+  try {
+    const allUsers = await db
+      .select({
+        id: users.id,
+        uid: users.uid,
+        fullName: users.fullName,
+        email: users.email,
+        phone: users.phone,
+        role: users.role,
+        createdAt: users.createdAt,
+        studentIdNumber: studentProfiles.studentIdNumber,
+        driverStatus: driverProfiles.status,
+        licenseNumber: driverProfiles.licenseNumber,
+      })
+      .from(users)
+      .leftJoin(studentProfiles, eq(studentProfiles.userId, users.id))
+      .leftJoin(driverProfiles, eq(driverProfiles.userId, users.id))
+      .orderBy(users.id);
+
+    res.json(allUsers);
+  } catch (err: any) {
+    console.error('Admin users error:', err);
+    res.status(500).json({ error: 'Failed to fetch users' });
+  }
+});
+
+app.delete('/api/admin/users/:id', authenticateUser, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const targetUserId = Number(req.params.id);
+    if (!targetUserId || Number.isNaN(targetUserId)) {
+      return res.status(400).json({ error: 'Valid user ID is required.' });
+    }
+    if (req.user!.id === targetUserId) {
+      return res.status(403).json({ error: 'Administrators cannot delete their own account.' });
+    }
+
+    const found = await db
+      .select({ id: users.id, role: users.role })
+      .from(users)
+      .where(eq(users.id, targetUserId))
+      .limit(1);
+
+    if (found.length === 0) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    if (found[0].role === 'admin') {
+      return res.status(403).json({ error: 'Administrator accounts cannot be deleted here.' });
+    }
+
+    await db.delete(users).where(eq(users.id, targetUserId));
+    res.json({ success: true, message: 'User removed successfully.' });
+  } catch (err: any) {
+    console.error('Admin delete user error:', err);
+    res.status(500).json({ error: 'Failed to delete user' });
   }
 });
 
@@ -3321,23 +3743,35 @@ app.get('/api/admin/students', authenticateUser, requireAdmin, async (req, res) 
 // Admin Drivers
 app.get('/api/admin/drivers', authenticateUser, requireAdmin, async (_req, res) => {
   try {
-    const allDrivers = await db
+    const rows = await db
       .select({
-        id: driverProfiles.id,
-        userId: users.id,
-        fullName: users.fullName,
-        email: users.email,
-        phone: users.phone,
-        licenseNumber: driverProfiles.licenseNumber,
-        status: driverProfiles.status,
-        isAvailable: driverProfiles.isAvailable,
+        driver: driverProfiles,
+        user: users,
         vehicle: vehicles,
+        location: driverLocations,
       })
       .from(driverProfiles)
       .innerJoin(users, eq(users.id, driverProfiles.userId))
-      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id));
+      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+      .leftJoin(driverLocations, eq(driverLocations.driverId, driverProfiles.id))
+      .where(ne(driverProfiles.status, 'inactive'))
+      .orderBy(driverProfiles.id);
 
-    res.json(allDrivers);
+    const formatted = rows.map((r) => ({
+      driver: r.driver,
+      user: {
+        id: r.user.id,
+        uid: r.user.uid,
+        fullName: r.user.fullName,
+        email: r.user.email,
+        phone: r.user.phone,
+        role: r.user.role,
+      },
+      vehicle: r.vehicle,
+      location: r.location,
+    }));
+
+    res.json(formatted);
   } catch (err: any) {
     console.error('Admin drivers error:', err);
     res.status(500).json({ error: 'Failed to fetch drivers' });
@@ -3432,14 +3866,12 @@ app.get('/api/admin/fleet-live', authenticateUser, requireAdmin, async (_req, re
       .from(driverLocations)
       .innerJoin(driverProfiles, eq(driverProfiles.id, driverLocations.driverId))
       .innerJoin(users, eq(users.id, driverProfiles.userId))
-      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id));
+      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+      .where(eq(driverProfiles.status, 'approved'));
 
     const formattedDrivers = locs.map((l) => {
       const isLive = isDriverLocationLiveAndFresh(l.location);
-      return {
-        driverId: l.driver.id,
-        name: l.driverUser.fullName,
-        phone: l.driver.phone,
+      const locObj = {
         latitude: isLive ? l.location.latitude : 0,
         longitude: isLive ? l.location.longitude : 0,
         heading: isLive ? l.location.heading : 0,
@@ -3447,6 +3879,14 @@ app.get('/api/admin/fleet-live', authenticateUser, requireAdmin, async (_req, re
         isSharing: isLive,
         lastAddress: isLive ? l.location.lastAddress : '',
         updatedAt: l.location.updatedAt,
+      };
+      return {
+        id: l.driver.id,
+        driverId: l.driver.id,
+        name: l.driverUser.fullName,
+        phone: l.driver.phone,
+        ...locObj,
+        location: locObj,
         vehicle: l.vehicle
           ? {
               model: l.vehicle.model,
@@ -3478,7 +3918,7 @@ app.post('/api/admin/run-assignment', authenticateUser, requireAdmin, async (req
 });
 
 // Admin Reassign Driver
-app.post('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin, async (req, res) => {
+const handleReassignDriver = async (req: AuthRequest, res: express.Response) => {
   try {
     const tripId = Number(req.params.id);
     const { driverId } = req.body;
@@ -3489,6 +3929,9 @@ app.post('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin,
       .where(eq(driverProfiles.id, Number(driverId)));
     if (driver.length === 0) {
       return res.status(404).json({ error: 'Driver not found' });
+    }
+    if (driver[0].status !== 'approved') {
+      return res.status(400).json({ error: 'Only approved drivers can be assigned to trips.' });
     }
 
     const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driver[0].id));
@@ -3506,7 +3949,9 @@ app.post('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin,
     console.error('Reassign trip error:', err);
     res.status(500).json({ error: 'Failed to reassign trip' });
   }
-});
+};
+app.post('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin, handleReassignDriver);
+app.put('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin, handleReassignDriver);
 
 // Admin Add Student
 app.post('/api/admin/students', authenticateUser, requireAdmin, async (req, res) => {

@@ -3,7 +3,7 @@ export type UserRole = 'student' | 'driver' | 'admin';
 export interface User {
   id: number;
   uid: string;
-  email: string;
+  email?: string | null;
   fullName: string;
   phone: string;
   role: UserRole;
@@ -31,7 +31,7 @@ export interface DriverProfile {
   licenseNumber: string;
   phone: string;
   emergencyContact?: string | null;
-  status: 'active' | 'inactive';
+  status: 'pending_approval' | 'approved' | 'rejected' | 'active' | 'inactive';
 }
 
 export interface Vehicle {
@@ -170,4 +170,9 @@ export interface OverviewStats {
   activeDailySchedules: number;
   scheduledTrips: number;
   activeSharingDrivers: number;
+  pendingDriversCount?: number;
+  approvedDriversCount?: number;
+  rejectedDriversCount?: number;
+  totalRidesToday?: number;
+  activeTrips?: number;
 }

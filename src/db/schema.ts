@@ -13,7 +13,7 @@ import {
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(), // Firebase Auth UID or system UID
-  email: text('email').notNull(),
+  email: text('email'),
   fullName: text('full_name').notNull(),
   phone: text('phone').notNull().default(''),
   role: text('role').notNull().default('student'), // 'student' | 'driver' | 'admin'
@@ -53,8 +53,8 @@ export const driverProfiles = pgTable('driver_profiles', {
   licenseNumber: text('license_number').notNull(),
   phone: text('phone').notNull(),
   emergencyContact: text('emergency_contact'),
-  status: text('status').notNull().default('active'), // 'active' | 'inactive'
-  isAvailable: boolean('is_available').notNull().default(true),
+  status: text('status').notNull().default('pending_approval'), // 'pending_approval' | 'approved' | 'rejected' | 'inactive'
+  isAvailable: boolean('is_available').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow(),
 });
 

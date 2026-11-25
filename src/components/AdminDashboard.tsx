@@ -43,11 +43,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
   const [students, setStudents] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
+  const [bookings, setBookings] = useState<any[]>([]);
+  const [allUsers, setAllUsers] = useState<any[]>([]);
   const [fleetLive, setFleetLive] = useState<any>({ drivers: [], campus: { lat: 33.6844, lng: 73.0479 } });
 
   // Driver Whitelist & Approvals State
   const [driverWhitelist, setDriverWhitelist] = useState<any[]>([]);
   const [registeredDriversList, setRegisteredDriversList] = useState<any[]>([]);
+  const [driverApprovalFilter, setDriverApprovalFilter] = useState<
+    'all' | 'pending_approval' | 'approved' | 'rejected'
+  >('all');
   const [whitelistEmailInput, setWhitelistEmailInput] = useState<string>('');
   const [whitelistNameInput, setWhitelistNameInput] = useState<string>('');
   const [whitelistNotesInput, setWhitelistNotesInput] = useState<string>('');
@@ -205,6 +210,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
       if (fleetRes.ok) {
         setFleetLive(await fleetRes.json());
       }
+
+      // 6. Ride Bookings & Platform Activity
+      const bookingsRes = await fetch(`/api/admin/bookings?date=${date}`, {
+        headers: getAuthHeaders(),
+      });
+      if (bookingsRes.ok) {
+        setBookings(await bookingsRes.json());
+      }
+
+      // 7. All Users Directory
+      const usersRes = await fetch(`/api/admin/users`, {
+        headers: getAuthHeaders(),
+      });
+      if (usersRes.ok) {
+        setAllUsers(await usersRes.json());
+      }
     } catch (err) {
       console.error('Failed to load admin data:', err);
     } finally {
@@ -311,7 +332,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     }
   };
 
+  // Remove User (Student or Driver)
+  const handleRemoveUser = async (userId: number, label: string) => {
+    if (!confirm(`Are you sure you want to remove user "${label}"?`)) return;
+    try {
+      const res = await fetch(`/api/admin/users/${userId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        setApprovalActionMsg(`Removed user "${label}".`);
+        await loadAllData(selectedDate);
+        await loadDriverApprovals();
+        setTimeout(() => setApprovalActionMsg(null), 3000);
+      }
+    } catch (err) {
+      console.error('Failed to remove user:', err);
+    }
+  };
 
+  const pendingDriversCount = registeredDriversList.filter((d) => d.status === 'pending_approval').length;
+  const approvedDriversCount = registeredDriversList.filter((d) => d.status === 'approved').length;
+  const rejectedDriversCount = registeredDriversList.filter((d) => d.status === 'rejected').length;
+  const filteredRegisteredDrivers = registeredDriversList.filter((d) =>
+    driverApprovalFilter === 'all' ? true : d.status === driverApprovalFilter
+  );
 
   // Fleet Map Markers
   const fleetMarkers: MapMarker[] = [
@@ -512,7 +557,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
           }`}
         >
           <Shield className="w-4 h-4" />
-          Driver Approvals & Whitelist ({driverWhitelist.length})
+          <span>Driver Approvals ({registeredDriversList.length})</span>
+          {pendingDriversCount > 0 && (
+            <span className="px-1.5 py-0.5 text-[10px] font-black rounded-full bg-amber-400 text-slate-950">
+              {pendingDriversCount} Pending
+            </span>
+          )}
         </button>
 
         <button
@@ -672,6 +722,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                 </p>
               </div>
             )}
+          </div>
+
+          {/* Ride Bookings & Platform Activity */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  Ride Bookings & Platform Activity ({bookings.length})
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Student ride bookings, class timings, calculated pickup times, and booking status
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Date</th>
+                    <th className="p-3">Student</th>
+                    <th className="p-3">Class / Pickup / Drop-off</th>
+                    <th className="p-3">Pickup Location</th>
+                    <th className="p-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {bookings.map((b) => (
+                    <tr key={b.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                      <td className="p-3 font-mono font-bold text-slate-800 dark:text-slate-200">{b.scheduleDate}</td>
+                      <td className="p-3">
+                        <div className="font-bold text-slate-900 dark:text-white">{formatDisplayName(b.student?.fullName)}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{b.student?.studentIdNumber} • {b.student?.phone}</div>
+                      </td>
+                      <td className="p-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-[10px]">
+                            Class: {b.classStartTime}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-[10px]">
+                            Pickup: {b.pickupTiming}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold text-[10px]">
+                            Drop-off: {b.dropoffTiming}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="p-3">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">{b.pickupArea}</div>
+                        <div className="text-[10px] text-slate-400 truncate max-w-xs">{b.pickupAddress}</div>
+                      </td>
+                      <td className="p-3">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                          {b.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {bookings.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-slate-400">
+                        No ride bookings recorded yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -879,9 +997,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
                     <span
                       className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase ${
-                        d.driver.status === 'active'
+                        d.driver.status === 'approved' || d.driver.status === 'active'
                           ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
-                          : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                          : d.driver.status === 'rejected'
+                          ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
+                          : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
                       }`}
                     >
                       {d.driver.status}
@@ -941,13 +1061,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-200 text-xs font-bold uppercase mb-1">
                   Driver Access Control Active
                 </div>
-                <h2 className="text-xl font-black">Driver Registration Restriction & Approval System</h2>
+                <h2 className="text-xl font-black">Driver Registration &amp; Administrator Approval System</h2>
                 <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                  Only email addresses authorized by the Rove Transport Administrator are permitted to create driver accounts.
-                  Any unapproved driver sign-up attempt is immediately blocked with:
-                  <span className="block mt-1 font-mono text-[11px] text-amber-300 bg-black/40 px-2.5 py-1 rounded border border-amber-500/30">
-                    "Driver registration is restricted. Please contact the Rove administrator for approval."
-                  </span>
+                  All new driver registrations are placed in <strong className="text-amber-300">Pending Approval</strong> status automatically. Review driver profile details below and click <strong className="text-emerald-300">Approve</strong> or <strong className="text-rose-300">Reject</strong> before drivers can sign in, appear in driver pools, or accept student rides.
                 </p>
               </div>
             </div>
@@ -1116,24 +1232,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
           {/* Section 2: Registered Driver Accounts & Approvals */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                   <Car className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  Registered Driver Accounts & Authorization Status
+                  Registered Driver Accounts & Approval Queue
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Only approved drivers can access the Driver Terminal and view student requests</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Review driver details and approve or reject accounts. Only approved drivers can sign in and accept rides.
+                </p>
               </div>
-              <span className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold rounded-lg border border-emerald-200 dark:border-emerald-800">
-                {registeredDriversList.length} Registered Drivers
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { key: 'all', label: `All (${registeredDriversList.length})` },
+                  { key: 'pending_approval', label: `Pending (${pendingDriversCount})` },
+                  { key: 'approved', label: `Approved (${approvedDriversCount})` },
+                  { key: 'rejected', label: `Rejected (${rejectedDriversCount})` },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setDriverApprovalFilter(f.key as any)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      driverApprovalFilter === f.key
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase">
                   <tr>
-                    <th className="p-3">Driver</th>
+                    <th className="p-3">Driver Details</th>
                     <th className="p-3">Contact</th>
                     <th className="p-3">License & Van</th>
                     <th className="p-3">Driver Account Status</th>
@@ -1141,35 +1277,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {registeredDriversList.map((d) => (
-                    <tr key={d.driverId} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition">
+                  {filteredRegisteredDrivers.map((d) => (
+                    <tr key={d.driverId} data-testid={`driver-approval-row-${d.driverId}`} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition">
                       <td className="p-3">
                         <div className="font-bold text-slate-900 dark:text-white">{formatDisplayName(d.fullName)}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{formatDisplayEmail(d.email)}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {formatDisplayEmail(d.email) || 'No email provided'}
+                        </div>
                       </td>
-                      <td className="p-3 text-slate-700 dark:text-slate-300">{d.phone || '—'}</td>
+                      <td className="p-3 text-slate-700 dark:text-slate-300 font-mono">{d.phone || '—'}</td>
                       <td className="p-3">
                         <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          {d.vehicle?.model?.trim() || 'Not provided'}
+                          {d.vehicle?.model?.trim() || 'Vehicle details not provided'}
                         </div>
                         <div className="text-[10px] text-slate-400 font-mono">
-                          {d.licenseNumber} • {d.vehicle?.registrationNumber?.trim() || 'Plate not provided'}
+                          License: {d.licenseNumber} • {d.vehicle?.registrationNumber?.trim() || 'No plate'}
                         </div>
                       </td>
                       <td className="p-3">
                         <span
                           className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
-                            d.status === 'approved' || d.status === 'active'
+                            d.status === 'approved'
                               ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                               : d.status === 'rejected'
                               ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
                               : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
                           }`}
                         >
-                          {d.status || 'approved'}
+                          {d.status === 'pending_approval' ? 'Pending' : d.status || 'Pending'}
                         </span>
                       </td>
-                      <td className="p-3 text-right space-x-1.5">
+                      <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
                         {d.status !== 'approved' && (
                           <button
                             type="button"
@@ -1188,16 +1326,102 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                             Reject
                           </button>
                         )}
+                        {d.status !== 'pending_approval' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateDriverStatus(d.driverId, 'pending_approval')}
+                            className="px-2.5 py-1 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-lg font-bold text-[11px] transition cursor-pointer"
+                          >
+                            Set Pending
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveUser(d.userId, formatDisplayName(d.fullName))}
+                          className="p-1 text-slate-400 hover:text-rose-600 transition cursor-pointer align-middle"
+                          title="Remove user"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 inline" />
+                        </button>
                       </td>
                     </tr>
                   ))}
-                  {registeredDriversList.length === 0 && (
+                  {filteredRegisteredDrivers.length === 0 && (
                     <tr>
                       <td colSpan={5} className="p-6 text-center text-slate-400">
-                        No drivers registered yet.
+                        No drivers match this filter.
                       </td>
                     </tr>
                   )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Section 3: Platform User Accounts Directory */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  All Platform User Accounts ({allUsers.length})
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Manage registered students, drivers, and administrator roles</p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold uppercase text-[10px]">
+                  <tr>
+                    <th className="p-3">Name</th>
+                    <th className="p-3">Role</th>
+                    <th className="p-3">Email / Phone</th>
+                    <th className="p-3">Profile Details</th>
+                    <th className="p-3 text-right">Manage</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {allUsers.map((u) => (
+                    <tr key={u.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                      <td className="p-3 font-bold text-slate-900 dark:text-white">{formatDisplayName(u.fullName)}</td>
+                      <td className="p-3">
+                        <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
+                          u.role === 'admin'
+                            ? 'bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300'
+                            : u.role === 'driver'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                            : 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300'
+                        }`}>
+                          {u.role}
+                        </span>
+                      </td>
+                      <td className="p-3">
+                        <div className="font-mono text-slate-700 dark:text-slate-300">{formatDisplayEmail(u.email) || 'No email'}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{u.phone || '—'}</div>
+                      </td>
+                      <td className="p-3 text-slate-500 dark:text-slate-400">
+                        {u.role === 'student'
+                          ? `Student ID: ${u.studentIdNumber || '—'}`
+                          : u.role === 'driver'
+                          ? `License: ${u.licenseNumber || '—'} (${u.driverStatus || 'pending'})`
+                          : 'Transport Administrator'}
+                      </td>
+                      <td className="p-3 text-right">
+                        {u.role !== 'admin' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveUser(u.id, formatDisplayName(u.fullName))}
+                            className="text-slate-400 hover:text-rose-600 p-1 transition cursor-pointer"
+                            title="Remove user"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 font-semibold">Protected</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Car,
   GraduationCap,
@@ -12,6 +12,8 @@ import {
   AlertCircle,
   Loader2,
   Sparkles,
+  Shield,
+  KeyRound,
 } from 'lucide-react';
 import { User } from '../types.ts';
 import { LocationSearchInput, SelectedLocation } from './LocationSearchInput.tsx';
@@ -26,8 +28,21 @@ interface WelcomeAuthProps {
 }
 
 export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
-  const [selectedRole, setSelectedRole] = useState<'student' | 'driver' | null>(null);
+  const [selectedRole, setSelectedRole] = useState<'student' | 'driver' | 'admin' | null>(null);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+
+  // Admin portal state (never exposed as public role registration)
+  const [adminMode, setAdminMode] = useState<'login' | 'setup'>('login');
+  const [adminSetupStatus, setAdminSetupStatus] = useState<{
+    isSetupRequired: boolean;
+    requiresSetupSecret: boolean;
+  }>({ isSetupRequired: false, requiresSetupSecret: false });
+  const [adminForm, setAdminForm] = useState({
+    email: '',
+    password: '',
+    newAdminPassword: '',
+    setupSecret: '',
+  });
 
   // Loading, Success & Error states
   const [loading, setLoading] = useState(false);
@@ -63,6 +78,29 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
   // Driver Form State
   const [driverForm, setDriverForm] = useState(initialDriverForm);
+  const [driverLoginIdentifier, setDriverLoginIdentifier] = useState('');
+
+  useEffect(() => {
+    if (selectedRole !== 'admin') return;
+    let active = true;
+    fetch('/api/auth/admin/setup-status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) {
+          setAdminSetupStatus({
+            isSetupRequired: Boolean(data.isSetupRequired),
+            requiresSetupSecret: Boolean(data.requiresSetupSecret),
+          });
+          if (!data.isSetupRequired) {
+            setAdminMode('login');
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedRole]);
 
   // Handle Student Login / Register
   const handleStudentSubmit = async (e: React.FormEvent) => {
@@ -145,8 +183,8 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
     setSuccessMsg(null);
 
     if (authMode === 'login') {
-      if (!driverForm.email.trim() || !driverForm.password) {
-        setErrorMsg('Please enter your email and password to sign in.');
+      if (!driverLoginIdentifier.trim() || !driverForm.password) {
+        setErrorMsg('Please enter your phone number or email and password to sign in.');
         return;
       }
 
@@ -156,14 +194,14 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            email: driverForm.email.trim(),
+            identifier: driverLoginIdentifier.trim(),
             password: driverForm.password,
           }),
         });
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.error || 'Invalid driver email or password. Please try again.');
+          throw new Error(data.error || 'Invalid driver credentials. Please try again.');
         }
 
         onAuthSuccess(data.token, data.user);
@@ -179,7 +217,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       return;
     }
 
-    // Register flow: Validate Pakistani phone number
+    // Register flow: Validate Pakistani phone number (email optional)
     const phoneCheck = validatePakistaniPhone(driverForm.phone);
     if (!phoneCheck.isValid) {
       setErrorMsg(
@@ -190,11 +228,13 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
     setLoading(true);
     try {
+      const optionalEmail = driverForm.email.trim();
       const res = await fetch('/api/auth/driver/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...driverForm,
+          email: optionalEmail || undefined,
           phone: phoneCheck.formatted,
         }),
       });
@@ -205,8 +245,8 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       }
 
       if (data.requiresAdminApproval || !data.token) {
-        const registeredEmail = driverForm.email.trim().toLowerCase();
-        setDriverForm({ ...initialDriverForm, email: registeredEmail });
+        setDriverLoginIdentifier(optionalEmail ? optionalEmail.toLowerCase() : phoneCheck.formatted);
+        setDriverForm({ ...initialDriverForm });
         setAuthMode('login');
         setSuccessMsg(
           data.message ||
@@ -218,6 +258,58 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       onAuthSuccess(data.token, data.user);
     } catch (err: any) {
       setErrorMsg(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Handle Admin Sign In or One-Time Primary Admin Setup
+  const handleAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!adminForm.email.trim() || !adminForm.password) {
+      setErrorMsg('Please enter your email and password.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      if (adminMode === 'setup') {
+        const res = await fetch('/api/auth/admin/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: adminForm.email.trim(),
+            currentPassword: adminForm.password,
+            newAdminPassword: adminForm.newAdminPassword.trim() || undefined,
+            setupSecret: adminForm.setupSecret.trim() || undefined,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Primary Admin setup failed.');
+        }
+        onAuthSuccess(data.token, data.user);
+        return;
+      }
+
+      const res = await fetch('/api/auth/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: adminForm.email.trim(),
+          password: adminForm.password,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Invalid administrator credentials.');
+      }
+      onAuthSuccess(data.token, data.user);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Authentication failed.');
     } finally {
       setLoading(false);
     }
@@ -242,76 +334,96 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
         </p>
       </div>
 
-      {/* STAGE 1: ROLE SELECTION WELCOME SCREEN */}
+      {/* STAGE 1: ROLE SELECTION WELCOME SCREEN (Student & Driver only for public registration) */}
       {!selectedRole && (
-        <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-2 gap-6 animate-in fade-in zoom-in-95 duration-200">
-          {/* STUDENT EXPERIENCE CARD */}
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedRole('student');
-              setAuthMode('login');
-              setErrorMsg(null);
-              setSuccessMsg(null);
-            }}
-            className="group relative bg-white hover:bg-blue-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-blue-500/60 dark:border-slate-800 dark:hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 flex flex-col justify-between cursor-pointer"
-          >
-            <div>
-              <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-600/20 dark:text-blue-400 dark:border-blue-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
-                <GraduationCap className="w-7 h-7" />
+        <div className="w-full max-w-3xl space-y-6 animate-in fade-in zoom-in-95 duration-200">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* STUDENT EXPERIENCE CARD */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedRole('student');
+                setAuthMode('login');
+                setErrorMsg(null);
+                setSuccessMsg(null);
+              }}
+              className="group relative bg-white hover:bg-blue-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-blue-500/60 dark:border-slate-800 dark:hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 flex flex-col justify-between cursor-pointer"
+            >
+              <div>
+                <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-600/20 dark:text-blue-400 dark:border-blue-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
+                  <GraduationCap className="w-7 h-7" />
+                </div>
+                <div className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 mb-1">
+                  Student Portal
+                </div>
+                <h2 className="text-2xl font-black text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition">
+                  Continue as Student
+                </h2>
+                <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
+                  Schedule your daily morning pickups and afternoon drop-offs, select pickup locations with real-time address search, and track your assigned driver on the live map.
+                </p>
               </div>
-              <div className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 mb-1">
-                Student Portal
-              </div>
-              <h2 className="text-2xl font-black text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition">
-                Continue as Student
-              </h2>
-              <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
-                Schedule your daily morning pickups and afternoon drop-offs, select pickup locations with real-time address search, and track your assigned driver on the live map.
-              </p>
-            </div>
 
-            <div className="mt-8 pt-4 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs font-bold text-blue-600 dark:text-blue-400">
-              <span>Sign In or Register</span>
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition" />
-            </div>
-          </button>
-
-          {/* DRIVER EXPERIENCE CARD */}
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedRole('driver');
-              setAuthMode('login');
-              setErrorMsg(null);
-              setSuccessMsg(null);
-            }}
-            className="group relative bg-white hover:bg-emerald-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-emerald-500/60 dark:border-slate-800 dark:hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 flex flex-col justify-between cursor-pointer"
-          >
-            <div>
-              <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-600/20 dark:text-emerald-400 dark:border-emerald-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
-                <Car className="w-7 h-7" />
+              <div className="mt-8 pt-4 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs font-bold text-blue-600 dark:text-blue-400">
+                <span>Sign In or Register</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition" />
               </div>
-              <div className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-1">
-                Driver Terminal
-              </div>
-              <h2 className="text-2xl font-black text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
-                Continue as Driver
-              </h2>
-              <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
-                Manage your daily van routes, view assigned student pickup stops in sequence, toggle your availability, and share your live GPS location with students.
-              </p>
-            </div>
+            </button>
 
-            <div className="mt-8 pt-4 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs font-bold text-emerald-600 dark:text-emerald-400">
-              <span>Sign In or Register</span>
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition" />
-            </div>
-          </button>
+            {/* DRIVER EXPERIENCE CARD */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedRole('driver');
+                setAuthMode('login');
+                setErrorMsg(null);
+                setSuccessMsg(null);
+              }}
+              className="group relative bg-white hover:bg-emerald-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-emerald-500/60 dark:border-slate-800 dark:hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 flex flex-col justify-between cursor-pointer"
+            >
+              <div>
+                <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-600/20 dark:text-emerald-400 dark:border-emerald-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
+                  <Car className="w-7 h-7" />
+                </div>
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-1">
+                  Driver Terminal
+                </div>
+                <h2 className="text-2xl font-black text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
+                  Continue as Driver
+                </h2>
+                <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
+                  Manage your daily van routes, view assigned student pickup stops in sequence, toggle your availability, and share your live GPS location with students.
+                </p>
+              </div>
+
+              <div className="mt-8 pt-4 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                <span>Sign In or Register</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-1.5 transition" />
+              </div>
+            </button>
+          </div>
+
+          {/* RESTRICTED ADMIN PORTAL ACCESS LINK (Sign-In Only) */}
+          <div className="flex justify-center">
+            <button
+              type="button"
+              data-testid="admin-portal-entry-btn"
+              onClick={() => {
+                setSelectedRole('admin');
+                setAdminMode('login');
+                setErrorMsg(null);
+                setSuccessMsg(null);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-purple-700 dark:text-slate-400 dark:hover:text-purple-300 bg-white/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 hover:border-purple-300 dark:hover:border-purple-700/60 transition cursor-pointer shadow-xs"
+            >
+              <Shield className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+              Admin Portal Access
+            </button>
+          </div>
         </div>
       )}
 
-      {/* STAGE 2: AUTHENTICATION FORM (STUDENT OR DRIVER) */}
+      {/* STAGE 2: AUTHENTICATION FORM (STUDENT, DRIVER, OR RESTRICTED ADMIN) */}
       {selectedRole && (
         <div className="w-full max-w-lg bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-200">
           {/* Back button & Role indicator */}
@@ -333,46 +445,97 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               className={`text-xs font-black uppercase px-2.5 py-1 rounded-full border ${
                 selectedRole === 'student'
                   ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/30'
-                  : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/30'
+                  : selectedRole === 'driver'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/30'
+                  : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-500/10 dark:text-purple-400 dark:border-purple-500/30'
               }`}
             >
               {selectedRole.toUpperCase()} PORTAL
             </span>
           </div>
 
-          {/* Switcher Tab: Sign In vs Sign Up */}
-          <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-950/80 rounded-2xl border border-slate-200 dark:border-slate-800 mb-6">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('login');
-                setErrorMsg(null);
-                setSuccessMsg(null);
-              }}
-              className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
-                authMode === 'login'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('register');
-                setErrorMsg(null);
-                setSuccessMsg(null);
-              }}
-              className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
-                authMode === 'register'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-              }`}
-            >
-              Sign Up
-            </button>
-          </div>
+          {/* Switcher Tab: Sign In vs Sign Up (for Student & Driver only) */}
+          {selectedRole !== 'admin' && (
+            <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-950/80 rounded-2xl border border-slate-200 dark:border-slate-800 mb-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
+                className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
+                  authMode === 'login'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
+                className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
+                  authMode === 'register'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                Sign Up
+              </button>
+            </div>
+          )}
+
+          {/* Admin Portal Header / Optional Primary Setup Switcher */}
+          {selectedRole === 'admin' && (
+            <div className="mb-6">
+              {adminSetupStatus.isSetupRequired ? (
+                <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-950/80 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    data-testid="admin-tab-login"
+                    onClick={() => {
+                      setAdminMode('login');
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
+                      adminMode === 'login'
+                        ? 'bg-purple-700 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    Admin Sign In
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="admin-tab-setup"
+                    onClick={() => {
+                      setAdminMode('setup');
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
+                      adminMode === 'setup'
+                        ? 'bg-purple-700 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    Primary Admin Setup
+                  </button>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/60 flex items-center gap-2.5 text-xs text-purple-900 dark:text-purple-200">
+                  <Shield className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
+                  <span>Restricted Administrator Access. Sign in with your verified Admin credentials.</span>
+                </div>
+              )}
+            </div>
+          )}
 
           {successMsg && (
             <div
@@ -574,7 +737,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                        Phone Number (Pakistani Mobile)
+                        Phone Number
                       </label>
                       <span className="text-[10px] text-slate-400 font-mono">+92 3XX XXXXXXX</span>
                     </div>
@@ -600,7 +763,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                           if (res.isValid) {
                             return (
                               <span className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Valid Pakistani mobile number
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Valid mobile number
                               </span>
                             );
                           }
@@ -627,23 +790,44 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                       className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Driver Email <span className="font-normal text-slate-400">(Optional)</span>
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <input
+                        type="email"
+                        value={driverForm.email}
+                        onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })}
+                        placeholder="Optional email address"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </>
               )}
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Driver Email</label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                  <input
-                    type="email"
-                    required
-                    value={driverForm.email}
-                    onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })}
-                    placeholder="Enter driver email address"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
+              {authMode === 'login' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Phone Number or Email
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      required
+                      data-testid="driver-login-identifier"
+                      value={driverLoginIdentifier}
+                      onChange={(e) => setDriverLoginIdentifier(e.target.value)}
+                      placeholder="+92 3XX XXXXXXX or driver email"
+                      className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Password</label>
@@ -672,6 +856,106 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                   <Car className="w-4 h-4" />
                 )}
                 {authMode === 'login' ? 'Sign In as Driver' : 'Register Driver Account'}
+              </button>
+            </form>
+          )}
+
+          {/* ADMIN SIGN-IN & PRIMARY ADMIN SETUP FORM */}
+          {selectedRole === 'admin' && (
+            <form onSubmit={handleAdminSubmit} className="space-y-4">
+              {adminMode === 'setup' && (
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
+                  Verify ownership of your primary owner account to activate the Rove Administrator role. Once configured, this one-time setup locks permanently.
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  {adminMode === 'setup' ? 'Owner Account Email' : 'Administrator Email'}
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                  <input
+                    type="email"
+                    required
+                    data-testid="admin-email-input"
+                    value={adminForm.email}
+                    onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })}
+                    placeholder="Enter administrator email"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  {adminMode === 'setup' ? 'Current Account Password (Verify Ownership)' : 'Password'}
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                  <input
+                    type="password"
+                    required
+                    data-testid="admin-password-input"
+                    value={adminForm.password}
+                    onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })}
+                    placeholder={adminMode === 'setup' ? 'Enter current account password' : 'Enter password'}
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {adminMode === 'setup' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      New Admin Password <span className="font-normal text-slate-400">(Optional)</span>
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                      <input
+                        type="password"
+                        value={adminForm.newAdminPassword}
+                        onChange={(e) => setAdminForm({ ...adminForm, newAdminPassword: e.target.value })}
+                        placeholder="Leave blank to keep verified password"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {adminSetupStatus.requiresSetupSecret && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Admin Setup Secret
+                      </label>
+                      <div className="relative">
+                        <Shield className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                        <input
+                          type="password"
+                          required
+                          value={adminForm.setupSecret}
+                          onChange={(e) => setAdminForm({ ...adminForm, setupSecret: e.target.value })}
+                          placeholder="Enter setup secret"
+                          className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              <button
+                type="submit"
+                data-testid="admin-auth-submit-btn"
+                disabled={loading}
+                className="w-full py-3 bg-purple-700 hover:bg-purple-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg transition flex items-center justify-center gap-2 mt-4 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Shield className="w-4 h-4" />
+                )}
+                {adminMode === 'setup' ? 'Verify Ownership & Activate Admin' : 'Sign In to Admin Portal'}
               </button>
             </form>
           )}

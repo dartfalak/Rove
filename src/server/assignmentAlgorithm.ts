@@ -8,7 +8,7 @@ import {
   trips,
   vehicles,
 } from '../db/schema.ts';
-import { eq, inArray, or } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 
 // University Campus Main Gate Coordinates
 export const UNIVERSITY_COORDS = {
@@ -55,7 +55,7 @@ export async function runIntelligentAssignment(dateStr: string) {
     })
     .from(driverProfiles)
     .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
-    .where(or(eq(driverProfiles.status, 'approved'), eq(driverProfiles.status, 'active')));
+    .where(eq(driverProfiles.status, 'approved'));
 
   if (driversList.length === 0) {
     return {

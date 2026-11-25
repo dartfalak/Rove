@@ -19,13 +19,13 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(verifyHash, 'hex'));
 }
 
-export function createToken(payload: { id: number; uid: string; email: string; role: string }): string {
+export function createToken(payload: { id: number; uid: string; email?: string | null; role: string }): string {
   const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
   return `${data}.${signature}`;
 }
 
-export function verifyToken(token: string): { id: number; uid: string; email: string; role: string } | null {
+export function verifyToken(token: string): { id: number; uid: string; email?: string | null; role: string } | null {
   try {
     const parts = token.split('.');
     if (parts.length !== 2) return null;

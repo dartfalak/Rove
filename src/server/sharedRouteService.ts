@@ -1,6 +1,6 @@
 import { isLocationInPakistan } from '../utils/pakistanBoundary.ts';
 import { parseTimeToMinutes } from '../utils/rideScheduleHelper.ts';
-import { calculateDistanceKm } from './assignmentAlgorithm.ts';
+import { calculateDistanceKm } from './geoUtils.ts';
 import { computeMultiStopRoute, MultiStopRouteResult } from './routeService.ts';
 
 export const LIVE_GPS_FRESHNESS_MS = 5 * 60 * 1000; // 5 minutes

@@ -26,11 +26,7 @@ import {
   requireStudent,
 } from './src/middleware/auth.ts';
 import { seedDatabaseIfEmpty } from './src/db/seed.ts';
-import {
-  calculateDistanceKm,
-  runIntelligentAssignment,
-  UNIVERSITY_COORDS,
-} from './src/server/assignmentAlgorithm.ts';
+import { calculateDistanceKm } from './src/server/geoUtils.ts';
 import {
   createToken,
   hashPassword,
@@ -1585,8 +1581,8 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
             pickupTiming: calculatedPickupTiming,
             dropoffTiming: dropoffTiming || existing[0].dropoffTiming,
             classStartTime: effectiveClassStartTime,
-            pickupAddress: pickupAddress || existing[0].pickupAddress,
-            pickupArea: pickupArea || existing[0].pickupArea,
+            pickupAddress: pAddress,
+            pickupArea: pArea,
             pickupLat: pLat,
             pickupLng: pLng,
             destinationAddress: dAddress,
@@ -2014,8 +2010,22 @@ app.put('/api/student/profile', authenticateUser, requireStudent, async (req: Au
         .where(eq(users.id, user.id));
     }
 
-    const numLat = latitude ? (typeof latitude === 'number' ? latitude : parseFloat(latitude)) : undefined;
-    const numLng = longitude ? (typeof longitude === 'number' ? longitude : parseFloat(longitude)) : undefined;
+    const numLat =
+      latitude !== undefined && latitude !== null && latitude !== ''
+        ? typeof latitude === 'number'
+          ? latitude
+          : parseFloat(latitude)
+        : undefined;
+    const numLng =
+      longitude !== undefined && longitude !== null && longitude !== ''
+        ? typeof longitude === 'number'
+          ? longitude
+          : parseFloat(longitude)
+        : undefined;
+
+    if ((numLat !== undefined || numLng !== undefined) && (numLat === undefined || numLng === undefined || isNaN(numLat) || isNaN(numLng) || !isLocationInPakistan(numLat, numLng))) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
 
     await db
       .update(studentProfiles)
@@ -2024,8 +2034,9 @@ app.put('/api/student/profile', authenticateUser, requireStudent, async (req: Au
         gender: gender || undefined,
         homeAddress: homeAddress || undefined,
         pickupArea: pickupArea || undefined,
-        latitude: numLat,
-        longitude: numLng,
+        ...(numLat !== undefined && numLng !== undefined
+          ? { latitude: numLat, longitude: numLng, isLocationConfirmed: true }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(studentProfiles.userId, user.id));
@@ -2436,6 +2447,245 @@ app.delete('/api/driver/vehicle', authenticateUser, requireDriver, async (req: A
   }
 });
 
+// Shared helper for assigning a student booking (pickup + dropoff legs) to an approved driver
+async function assignScheduleToDriver(params: {
+  driverId: number;
+  scheduleId: number;
+  allowReassign: boolean;
+  requireDriverAvailable?: boolean;
+}) {
+  const { driverId, scheduleId, allowReassign, requireDriverAvailable } = params;
+
+  const driverRecord = await db
+    .select({
+      driver: driverProfiles,
+      user: users,
+      vehicle: vehicles,
+      location: driverLocations,
+    })
+    .from(driverProfiles)
+    .innerJoin(users, eq(users.id, driverProfiles.userId))
+    .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+    .leftJoin(driverLocations, eq(driverLocations.driverId, driverProfiles.id))
+    .where(eq(driverProfiles.id, driverId));
+
+  if (driverRecord.length === 0) {
+    return { status: 404 as const, error: 'Driver profile not found.' };
+  }
+
+  const { driver, user: driverUser, vehicle, location: driverLoc } = driverRecord[0];
+  if (driverUser.role !== 'driver' || driver.status !== 'approved') {
+    return { status: 400 as const, error: 'Only approved drivers can be assigned to bookings.' };
+  }
+  if (requireDriverAvailable && !driver.isAvailable) {
+    return {
+      status: 400 as const,
+      error: 'Selected driver is currently marked unavailable. Choose an available, approved driver.',
+    };
+  }
+
+  const scheduleRows = await db
+    .select()
+    .from(dailySchedules)
+    .where(eq(dailySchedules.id, scheduleId));
+
+  if (scheduleRows.length === 0) {
+    return { status: 404 as const, error: 'Ride booking not found.' };
+  }
+
+  const sched = scheduleRows[0];
+  if (sched.status === 'cancelled') {
+    return { status: 400 as const, error: 'This ride booking was cancelled by the student.' };
+  }
+
+  const existingAssignments = await db
+    .select({
+      assignment: driverAssignments,
+      trip: trips,
+      oldDriverUserId: driverProfiles.userId,
+    })
+    .from(driverAssignments)
+    .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+    .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
+    .where(eq(driverAssignments.scheduleId, sched.id));
+
+  const hasCompleted = existingAssignments.some(
+    (item) => item.assignment.status === 'dropped' || item.trip.status === 'completed'
+  );
+  if (hasCompleted) {
+    return {
+      status: 409 as const,
+      error: 'Completed bookings cannot be reassigned.',
+    };
+  }
+
+  const activeExisting = existingAssignments.filter((item) =>
+    ['accepted', 'approaching', 'arrived', 'picked_up', 'dropped'].includes(item.assignment.status)
+  );
+
+  if (!allowReassign && (sched.status === 'accepted' || activeExisting.length > 0)) {
+    const acceptedBySameDriver = activeExisting.some((item) => item.trip.driverId === driver.id);
+    return {
+      status: 409 as const,
+      error: acceptedBySameDriver
+        ? 'You have already accepted this ride request.'
+        : 'This ride request has already been accepted by another driver.',
+    };
+  }
+
+  const previousTripIds = Array.from(new Set(existingAssignments.map((a) => a.trip.id)));
+  const previousDriverUserIds = Array.from(new Set(existingAssignments.map((a) => a.oldDriverUserId)));
+
+  // Remove previous uncompleted assignments for this schedule before attaching to selected driver
+  if (existingAssignments.length > 0) {
+    await db.delete(driverAssignments).where(eq(driverAssignments.scheduleId, sched.id));
+    for (const prevTripId of previousTripIds) {
+      const remaining = await db
+        .select({ id: driverAssignments.id })
+        .from(driverAssignments)
+        .where(eq(driverAssignments.tripId, prevTripId));
+      if (remaining.length === 0) {
+        await db
+          .update(driverLocations)
+          .set({ activeTripId: null, gpsMode: null, isSharing: false, speed: 0, lastAddress: '' })
+          .where(eq(driverLocations.activeTripId, prevTripId));
+        await db
+          .delete(trips)
+          .where(and(eq(trips.id, prevTripId), ne(trips.status, 'completed')));
+      }
+    }
+  }
+
+  const assignLeg = async (tripType: 'pickup' | 'dropoff', timing: string) => {
+    const driverDayTrips = await db
+      .select()
+      .from(trips)
+      .where(
+        and(
+          eq(trips.driverId, driver.id),
+          eq(trips.tripDate, sched.scheduleDate),
+          eq(trips.tripType, tripType),
+          or(eq(trips.status, 'scheduled'), eq(trips.status, 'on_the_way'))
+        )
+      );
+
+    let tripRecord: typeof driverDayTrips[number] | undefined;
+    for (const candidateTrip of driverDayTrips) {
+      const stopsOnTrip = await db
+        .select({
+          assignment: driverAssignments,
+          schedule: dailySchedules,
+        })
+        .from(driverAssignments)
+        .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
+        .where(eq(driverAssignments.tripId, candidateTrip.id));
+
+      if (tripType === 'pickup') {
+        const sameShift =
+          candidateTrip.timing === (sched.classStartTime || sched.pickupTiming) ||
+          candidateTrip.timing === timing ||
+          stopsOnTrip.some((st) => st.schedule.classStartTime === sched.classStartTime);
+        if (sameShift) {
+          tripRecord = candidateTrip;
+          break;
+        }
+      } else if (candidateTrip.timing === timing) {
+        tripRecord = candidateTrip;
+        break;
+      }
+    }
+
+    if (!tripRecord) {
+      const tripTimingLabel = tripType === 'pickup' ? (sched.classStartTime || timing) : timing;
+      const [newT] = await db
+        .insert(trips)
+        .values({
+          tripDate: sched.scheduleDate,
+          tripType,
+          timing: tripTimingLabel,
+          driverId: driver.id,
+          vehicleId: vehicle?.id || null,
+          status: 'scheduled',
+        })
+        .returning();
+      tripRecord = newT;
+    }
+
+    const [insertedAssignment] = await db
+      .insert(driverAssignments)
+      .values({
+        tripId: tripRecord.id,
+        scheduleId: sched.id,
+        studentId: sched.studentId,
+        stopOrder: 999,
+        status: 'accepted',
+      })
+      .returning();
+
+    const allTripStops = await db
+      .select({
+        assignment: driverAssignments,
+        schedule: dailySchedules,
+      })
+      .from(driverAssignments)
+      .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
+      .where(eq(driverAssignments.tripId, tripRecord.id));
+
+    const routeStops: StopRecordForRoute[] = allTripStops.map((s) => ({
+      assignmentId: s.assignment.id,
+      scheduleId: s.schedule.id,
+      studentId: s.assignment.studentId,
+      stopOrder: s.assignment.stopOrder,
+      assignmentStatus: s.assignment.status,
+      pickupTiming: s.schedule.pickupTiming,
+      pickupLat: s.schedule.pickupLat,
+      pickupLng: s.schedule.pickupLng,
+      destinationAddress: s.schedule.destinationAddress,
+      destinationLat: s.schedule.destinationLat,
+      destinationLng: s.schedule.destinationLng,
+    }));
+
+    const orderedStops = optimizeStopSequence(routeStops, tripType, driverLoc);
+    for (let i = 0; i < orderedStops.length; i++) {
+      await db
+        .update(driverAssignments)
+        .set({ stopOrder: i + 1 })
+        .where(eq(driverAssignments.id, orderedStops[i].assignmentId));
+    }
+
+    return { tripRecord, assignmentId: insertedAssignment.id };
+  };
+
+  const { tripRecord: pickupTrip } = await assignLeg('pickup', sched.pickupTiming);
+  const { tripRecord: dropoffTrip } = await assignLeg('dropoff', sched.dropoffTiming);
+
+  const [updatedSched] = await db
+    .update(dailySchedules)
+    .set({ status: 'accepted', updatedAt: new Date() })
+    .where(eq(dailySchedules.id, sched.id))
+    .returning();
+
+  await broadcastTripSync(pickupTrip.id, 'ride:accepted');
+  await broadcastTripSync(dropoffTrip.id, 'ride:accepted');
+  if (previousDriverUserIds.length > 0) {
+    notifyUserIds(previousDriverUserIds, {
+      type: 'sync:refresh',
+      reason: 'ride:reassigned',
+      scheduleId: sched.id,
+      timestamp: Date.now(),
+    });
+  }
+  await broadcastAllDriversIncomingSync('ride:accepted');
+
+  return {
+    status: 200 as const,
+    driverUser,
+    schedule: updatedSched,
+    pickupTrip,
+    dropoffTrip,
+  };
+}
+
 // Accept a complete student ride request (groups onto shared route for same class shift & optimizes stop order)
 app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req: AuthRequest, res) => {
   try {
@@ -2446,203 +2696,30 @@ app.post('/api/driver/accept-ride', authenticateUser, requireDriver, async (req:
       return res.status(400).json({ error: 'Ride schedule ID is required.' });
     }
 
-    const driverRecord = await db
-      .select({ driver: driverProfiles, vehicle: vehicles, location: driverLocations })
+    const driverRows = await db
+      .select({ id: driverProfiles.id })
       .from(driverProfiles)
-      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
-      .leftJoin(driverLocations, eq(driverLocations.driverId, driverProfiles.id))
-      .where(eq(driverProfiles.userId, user.id));
+      .where(eq(driverProfiles.userId, user.id))
+      .limit(1);
 
-    if (driverRecord.length === 0) {
+    if (driverRows.length === 0) {
       return res.status(404).json({ error: 'Driver profile not found.' });
     }
 
-    const { driver, vehicle, location: driverLoc } = driverRecord[0];
-    const maxCapacity = vehicle?.capacity || 14;
+    const result = await assignScheduleToDriver({
+      driverId: driverRows[0].id,
+      scheduleId: Number(scheduleId),
+      allowReassign: false,
+    });
 
-    const scheduleRows = await db
-      .select()
-      .from(dailySchedules)
-      .where(eq(dailySchedules.id, Number(scheduleId)));
-
-    if (scheduleRows.length === 0) {
-      return res.status(404).json({ error: 'Ride request not found.' });
+    if ('error' in result) {
+      return res.status(result.status).json({ error: result.error });
     }
-
-    const sched = scheduleRows[0];
-    if (sched.status === 'cancelled') {
-      return res.status(400).json({ error: 'This ride request was cancelled by the student.' });
-    }
-
-    // Check if any driver already accepted this ride request
-    const existingAccepted = await db
-      .select({
-        assignment: driverAssignments,
-        trip: trips,
-      })
-      .from(driverAssignments)
-      .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
-      .where(
-        and(
-          eq(driverAssignments.scheduleId, sched.id),
-          or(
-            eq(driverAssignments.status, 'accepted'),
-            eq(driverAssignments.status, 'approaching'),
-            eq(driverAssignments.status, 'arrived'),
-            eq(driverAssignments.status, 'picked_up'),
-            eq(driverAssignments.status, 'dropped')
-          )
-        )
-      );
-
-    if (sched.status === 'accepted' || existingAccepted.length > 0) {
-      const acceptedBySameDriver = existingAccepted.some((item) => item.trip.driverId === driver.id);
-      return res.status(409).json({
-        error: acceptedBySameDriver
-          ? 'You have already accepted this ride request.'
-          : 'This ride request has already been accepted by another driver.',
-      });
-    }
-
-    // Clean up any stale unaccepted automated assignments for this schedule
-    await db.delete(driverAssignments).where(eq(driverAssignments.scheduleId, sched.id));
-
-    // Group pickup legs by classStartTime (shared shift route) and dropoff legs by dropoffTiming
-    const assignLeg = async (tripType: 'pickup' | 'dropoff', timing: string) => {
-      const driverDayTrips = await db
-        .select()
-        .from(trips)
-        .where(
-          and(
-            eq(trips.driverId, driver.id),
-            eq(trips.tripDate, sched.scheduleDate),
-            eq(trips.tripType, tripType),
-            or(eq(trips.status, 'scheduled'), eq(trips.status, 'on_the_way'))
-          )
-        );
-
-      let tripRecord: typeof driverDayTrips[number] | undefined;
-
-      for (const candidateTrip of driverDayTrips) {
-        const stopsOnTrip = await db
-          .select({
-            assignment: driverAssignments,
-            schedule: dailySchedules,
-          })
-          .from(driverAssignments)
-          .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
-          .where(eq(driverAssignments.tripId, candidateTrip.id));
-
-        if (stopsOnTrip.length >= maxCapacity) continue;
-
-        if (tripType === 'pickup') {
-          const sameShift =
-            candidateTrip.timing === (sched.classStartTime || sched.pickupTiming) ||
-            candidateTrip.timing === timing ||
-            stopsOnTrip.some((st) => st.schedule.classStartTime === sched.classStartTime);
-          if (sameShift) {
-            tripRecord = candidateTrip;
-            break;
-          }
-        } else {
-          if (candidateTrip.timing === timing) {
-            tripRecord = candidateTrip;
-            break;
-          }
-        }
-      }
-
-      if (!tripRecord) {
-        const tripTimingLabel = tripType === 'pickup' ? (sched.classStartTime || timing) : timing;
-        const [newT] = await db
-          .insert(trips)
-          .values({
-            tripDate: sched.scheduleDate,
-            tripType,
-            timing: tripTimingLabel,
-            driverId: driver.id,
-            vehicleId: vehicle?.id || null,
-            status: 'scheduled',
-          })
-          .returning();
-        tripRecord = newT;
-      }
-
-      const [insertedAssignment] = await db
-        .insert(driverAssignments)
-        .values({
-          tripId: tripRecord.id,
-          scheduleId: sched.id,
-          studentId: sched.studentId,
-          stopOrder: 999,
-          status: 'accepted',
-        })
-        .returning();
-
-      // Re-optimize pickup/dropoff stop sequence across all students on this shared trip
-      const allTripStops = await db
-        .select({
-          assignment: driverAssignments,
-          schedule: dailySchedules,
-        })
-        .from(driverAssignments)
-        .innerJoin(dailySchedules, eq(dailySchedules.id, driverAssignments.scheduleId))
-        .where(eq(driverAssignments.tripId, tripRecord.id));
-
-      const routeStops: StopRecordForRoute[] = allTripStops.map((s) => ({
-        assignmentId: s.assignment.id,
-        scheduleId: s.schedule.id,
-        studentId: s.assignment.studentId,
-        stopOrder: s.assignment.stopOrder,
-        assignmentStatus: s.assignment.status,
-        pickupTiming: s.schedule.pickupTiming,
-        pickupLat: s.schedule.pickupLat,
-        pickupLng: s.schedule.pickupLng,
-        destinationAddress: s.schedule.destinationAddress,
-        destinationLat: s.schedule.destinationLat,
-        destinationLng: s.schedule.destinationLng,
-      }));
-
-      const orderedStops = optimizeStopSequence(routeStops, tripType, driverLoc);
-      for (let i = 0; i < orderedStops.length; i++) {
-        await db
-          .update(driverAssignments)
-          .set({ stopOrder: i + 1 })
-          .where(eq(driverAssignments.id, orderedStops[i].assignmentId));
-      }
-
-      return { tripRecord, assignmentId: insertedAssignment.id };
-    };
-
-    const { tripRecord: pickupTrip } = await assignLeg('pickup', sched.pickupTiming);
-    const { tripRecord: dropoffTrip } = await assignLeg('dropoff', sched.dropoffTiming);
-
-    // Atomically mark schedule as accepted only if still unaccepted
-    const updatedSched = await db
-      .update(dailySchedules)
-      .set({ status: 'accepted', updatedAt: new Date() })
-      .where(
-        and(
-          eq(dailySchedules.id, sched.id),
-          or(eq(dailySchedules.status, 'scheduled'), eq(dailySchedules.status, 'pending'))
-        )
-      )
-      .returning();
-
-    if (updatedSched.length === 0) {
-      return res.status(409).json({
-        error: 'This ride request has already been accepted by another driver.',
-      });
-    }
-
-    await broadcastTripSync(pickupTrip.id, 'ride:accepted');
-    await broadcastTripSync(dropoffTrip.id, 'ride:accepted');
-    await broadcastAllDriversIncomingSync('ride:accepted');
 
     res.json({
-      message: `Ride accepted! Complete pickup (${sched.pickupTiming}) and drop-off (${sched.dropoffTiming}) assigned to your shared route.`,
-      trip: pickupTrip,
-      dropoffTrip,
+      message: `Ride accepted! Complete pickup (${result.schedule.pickupTiming}) and drop-off (${result.schedule.dropoffTiming}) assigned to your shared route.`,
+      trip: result.pickupTrip,
+      dropoffTrip: result.dropoffTrip,
     });
   } catch (err: any) {
     console.error('Accept ride error:', err);
@@ -3320,10 +3397,10 @@ app.post('/api/driver/location', authenticateUser, requireDriver, async (req: Au
 });
 
 // ==========================================
-// ADMIN DASHBOARD & DRIVER APPROVAL API
+// ROVE ADMIN DASHBOARD & MANAGEMENT API
 // ==========================================
 
-// Get driver approvals whitelist and registered driver accounts
+// Get registered driver accounts for approval & roster (genuine driver role only)
 app.get('/api/admin/driver-approvals', authenticateUser, requireAdmin, async (_req, res) => {
   try {
     const whitelist = await db
@@ -3347,7 +3424,7 @@ app.get('/api/admin/driver-approvals', authenticateUser, requireAdmin, async (_r
       .from(driverProfiles)
       .innerJoin(users, eq(users.id, driverProfiles.userId))
       .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
-      .where(ne(driverProfiles.status, 'inactive'))
+      .where(and(ne(driverProfiles.status, 'inactive'), eq(users.role, 'driver')))
       .orderBy(driverProfiles.id);
 
     res.json({ whitelist, registeredDrivers });
@@ -3366,7 +3443,6 @@ app.post('/api/admin/approve-driver-email', authenticateUser, requireAdmin, asyn
     }
     const cleanEmail = String(email).toLowerCase().trim();
 
-    // Prevent role crossover: existing student or admin emails cannot be whitelisted as drivers
     const existingUser = await db
       .select({ id: users.id, role: users.role })
       .from(users)
@@ -3403,7 +3479,7 @@ app.post('/api/admin/approve-driver-email', authenticateUser, requireAdmin, asyn
         .values({
           email: cleanEmail,
           fullName: fullName ? String(fullName).trim() : null,
-          notes: notes ? String(notes).trim() : 'Pre-approved by Transport Administration',
+          notes: notes ? String(notes).trim() : 'Approved by Rove Admin',
           status: 'approved',
         })
         .returning();
@@ -3506,7 +3582,6 @@ app.post('/api/admin/update-driver-status', authenticateUser, requireAdmin, asyn
       .where(eq(driverProfiles.id, Number(driverId)))
       .returning();
 
-    // Sync whitelist status if driver has an email
     const drvEmail = (existingDrv[0].email || '').toLowerCase().trim();
     if (drvEmail) {
       if (status === 'approved') {
@@ -3540,35 +3615,30 @@ app.post('/api/admin/update-driver-status', authenticateUser, requireAdmin, asyn
   }
 });
 
-// Admin Overview
+// Admin Overview (minimal essential stats, no Fleet Capacity)
 app.get('/api/admin/overview', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
 
-    const totalStudentsCount = await db.select().from(studentProfiles);
+    const totalStudentsCount = await db.select({ id: studentProfiles.id }).from(studentProfiles);
     const activeDriverProfiles = await db
-      .select()
+      .select({
+        id: driverProfiles.id,
+        status: driverProfiles.status,
+      })
       .from(driverProfiles)
-      .where(ne(driverProfiles.status, 'inactive'));
+      .innerJoin(users, eq(users.id, driverProfiles.userId))
+      .where(and(ne(driverProfiles.status, 'inactive'), eq(users.role, 'driver')));
+
     const allVehicles = await db.select().from(vehicles);
-    const allDriverLocs = await db.select().from(driverLocations);
-    const activeTripsCount = await db.select().from(trips).where(eq(trips.tripDate, dateStr));
-    const scheduledRidesCount = await db.select().from(dailySchedules).where(eq(dailySchedules.scheduleDate, dateStr));
-
-    const pickupStats: Record<string, number> = {};
-    const dropoffStats: Record<string, number> = {};
-
-    for (const r of scheduledRidesCount) {
-      if (r.pickupTiming) pickupStats[r.pickupTiming] = (pickupStats[r.pickupTiming] || 0) + 1;
-      if (r.dropoffTiming) dropoffStats[r.dropoffTiming] = (dropoffStats[r.dropoffTiming] || 0) + 1;
-    }
+    const activeTripsCount = await db.select({ id: trips.id }).from(trips).where(eq(trips.tripDate, dateStr));
+    const dateSchedules = await db
+      .select({ id: dailySchedules.id })
+      .from(dailySchedules)
+      .where(eq(dailySchedules.scheduleDate, dateStr));
+    const allBookingsCount = await db.select({ id: dailySchedules.id }).from(dailySchedules);
 
     const activeDriverIds = new Set(activeDriverProfiles.map((d) => d.id));
-    const totalFleetCapacity = allVehicles
-      .filter((v) => v.driverId && activeDriverIds.has(v.driverId))
-      .reduce((acc, v) => acc + (v.capacity || 14), 0);
-
-    const activeSharingDrivers = allDriverLocs.filter((loc) => isDriverLocationLiveAndFresh(loc)).length;
     const pendingDriversCount = activeDriverProfiles.filter((d) => d.status === 'pending_approval').length;
     const approvedDriversCount = activeDriverProfiles.filter((d) => d.status === 'approved').length;
     const rejectedDriversCount = activeDriverProfiles.filter((d) => d.status === 'rejected').length;
@@ -3577,19 +3647,17 @@ app.get('/api/admin/overview', authenticateUser, requireAdmin, async (req, res) 
       stats: {
         totalStudents: totalStudentsCount.length,
         totalDrivers: approvedDriversCount,
+        totalDriversRegistered: activeDriverProfiles.length,
         totalVehicles: allVehicles.filter((v) => v.driverId && activeDriverIds.has(v.driverId)).length,
-        totalFleetCapacity,
-        activeDailySchedules: scheduledRidesCount.length,
+        activeDailySchedules: dateSchedules.length,
+        totalBookings: allBookingsCount.length,
         scheduledTrips: activeTripsCount.length,
         activeTrips: activeTripsCount.length,
-        totalRidesToday: scheduledRidesCount.length,
-        activeSharingDrivers,
+        totalRidesToday: dateSchedules.length,
         pendingDriversCount,
         approvedDriversCount,
         rejectedDriversCount,
       },
-      pickupTimingStats: pickupStats,
-      dropoffTimingStats: dropoffStats,
     });
   } catch (err: any) {
     console.error('Admin overview error:', err);
@@ -3597,7 +3665,7 @@ app.get('/api/admin/overview', authenticateUser, requireAdmin, async (req, res) 
   }
 });
 
-// Admin Ride Bookings & Activity
+// Admin Ride Bookings & Manual Driver Assignment State
 app.get('/api/admin/bookings', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
@@ -3610,34 +3678,146 @@ app.get('/api/admin/bookings', authenticateUser, requireAdmin, async (req, res) 
       .from(dailySchedules)
       .innerJoin(studentProfiles, eq(studentProfiles.id, dailySchedules.studentId))
       .innerJoin(users, eq(users.id, studentProfiles.userId))
-      .orderBy(desc(dailySchedules.createdAt))
-      .limit(50);
+      .orderBy(desc(dailySchedules.scheduleDate), desc(dailySchedules.createdAt))
+      .limit(100);
 
-    const formatted = rows.map((r) => ({
-      id: r.schedule.id,
-      scheduleDate: r.schedule.scheduleDate,
-      isSelectedDate: r.schedule.scheduleDate === dateStr,
-      classStartTime: r.schedule.classStartTime || r.schedule.pickupTiming,
-      pickupTiming: r.schedule.pickupTiming,
-      dropoffTiming: r.schedule.dropoffTiming,
-      pickupArea: r.schedule.pickupArea,
-      pickupAddress: r.schedule.pickupAddress,
-      destinationAddress: r.schedule.destinationAddress,
-      status: r.schedule.status,
-      createdAt: r.schedule.createdAt,
-      student: {
-        id: r.student.id,
-        studentIdNumber: r.student.studentIdNumber,
-        fullName: r.user.fullName,
-        phone: r.user.phone,
-        email: r.user.email,
-      },
-    }));
+    const scheduleIds = rows.map((r) => r.schedule.id);
+    const assignmentByScheduleId = new Map<
+      number,
+      {
+        driverId: number;
+        fullName: string;
+        phone: string;
+        status: string;
+        vehicleModel: string;
+        vehicleRegistrationNumber: string;
+        tripId: number;
+        tripStatus: string;
+        hasCompletedTrip: boolean;
+      }
+    >();
+
+    if (scheduleIds.length > 0) {
+      const assignmentRows = await db
+        .select({
+          scheduleId: driverAssignments.scheduleId,
+          assignmentStatus: driverAssignments.status,
+          tripId: trips.id,
+          tripType: trips.tripType,
+          tripStatus: trips.status,
+          driverId: driverProfiles.id,
+          driverStatus: driverProfiles.status,
+          driverPhone: driverProfiles.phone,
+          driverName: users.fullName,
+          driverUserPhone: users.phone,
+          vehicleModel: vehicles.model,
+          vehicleRegNumber: vehicles.registrationNumber,
+        })
+        .from(driverAssignments)
+        .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+        .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
+        .innerJoin(users, eq(users.id, driverProfiles.userId))
+        .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+        .where(inArray(driverAssignments.scheduleId, scheduleIds));
+
+      for (const a of assignmentRows) {
+        const existing = assignmentByScheduleId.get(a.scheduleId);
+        const completed = a.tripStatus === 'completed' || a.assignmentStatus === 'dropped';
+        if (!existing || a.tripType === 'pickup') {
+          assignmentByScheduleId.set(a.scheduleId, {
+            driverId: a.driverId,
+            fullName: a.driverName,
+            phone: a.driverPhone || a.driverUserPhone,
+            status: a.driverStatus,
+            vehicleModel: a.vehicleModel || '',
+            vehicleRegistrationNumber: a.vehicleRegNumber || '',
+            tripId: a.tripId,
+            tripStatus: a.tripStatus,
+            hasCompletedTrip: Boolean(existing?.hasCompletedTrip || completed),
+          });
+        } else if (completed) {
+          existing.hasCompletedTrip = true;
+        }
+      }
+    }
+
+    const formatted = rows.map((r) => {
+      const pLat = r.schedule.pickupLat || 0;
+      const pLng = r.schedule.pickupLng || 0;
+      const hasValidLocation = Boolean(
+        pLat !== 0 &&
+          pLng !== 0 &&
+          isLocationInPakistan(pLat, pLng) &&
+          r.schedule.pickupAddress?.trim()
+      );
+      return {
+        id: r.schedule.id,
+        scheduleDate: r.schedule.scheduleDate,
+        isSelectedDate: r.schedule.scheduleDate === dateStr,
+        classStartTime: r.schedule.classStartTime || r.schedule.pickupTiming,
+        pickupTiming: r.schedule.pickupTiming,
+        dropoffTiming: r.schedule.dropoffTiming,
+        pickupArea: r.schedule.pickupArea,
+        pickupAddress: r.schedule.pickupAddress,
+        pickupLat: pLat,
+        pickupLng: pLng,
+        isLocationConfirmed: r.schedule.isLocationConfirmed,
+        hasValidLocation,
+        destinationAddress: r.schedule.destinationAddress,
+        status: r.schedule.status,
+        createdAt: r.schedule.createdAt,
+        assignedDriver: assignmentByScheduleId.get(r.schedule.id) || null,
+        student: {
+          id: r.student.id,
+          studentIdNumber: r.student.studentIdNumber,
+          fullName: r.user.fullName,
+          phone: r.user.phone,
+          email: r.user.email,
+        },
+      };
+    });
 
     res.json(formatted);
   } catch (err: any) {
     console.error('Admin bookings error:', err);
     res.status(500).json({ error: 'Failed to fetch bookings' });
+  }
+});
+
+// Admin Manual Driver Assignment to a Student Booking
+app.post('/api/admin/bookings/:id/assign-driver', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const scheduleId = Number(req.params.id);
+    const driverId = Number(req.body?.driverId);
+
+    if (!scheduleId || Number.isNaN(scheduleId)) {
+      return res.status(400).json({ error: 'Valid booking ID is required.' });
+    }
+    if (!driverId || Number.isNaN(driverId)) {
+      return res.status(400).json({ error: 'Please select an approved, available driver.' });
+    }
+
+    const result = await assignScheduleToDriver({
+      driverId,
+      scheduleId,
+      allowReassign: true,
+      requireDriverAvailable: true,
+    });
+
+    if ('error' in result) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    res.json({
+      success: true,
+      message: `Manually assigned driver ${result.driverUser.fullName} to booking #${scheduleId}.`,
+      schedule: result.schedule,
+      trip: result.pickupTrip,
+      dropoffTrip: result.dropoffTrip,
+    });
+  } catch (err: any) {
+    console.error('Admin manual assign driver error:', err);
+    res.status(500).json({ error: 'Failed to manually assign driver to booking.' });
   }
 });
 
@@ -3700,7 +3880,7 @@ app.delete('/api/admin/users/:id', authenticateUser, requireAdmin, async (req: A
   }
 });
 
-// Admin Students
+// Admin Students (retrieves exact saved pickup coordinates & verification state for each student)
 app.get('/api/admin/students', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
@@ -3720,18 +3900,65 @@ app.get('/api/admin/students', authenticateUser, requireAdmin, async (req, res) 
         isLocationConfirmed: studentProfiles.isLocationConfirmed,
       })
       .from(studentProfiles)
-      .innerJoin(users, eq(users.id, studentProfiles.userId));
+      .innerJoin(users, eq(users.id, studentProfiles.userId))
+      .where(eq(users.role, 'student'))
+      .orderBy(studentProfiles.id);
 
     const schedules = await db
       .select()
       .from(dailySchedules)
-      .where(eq(dailySchedules.scheduleDate, dateStr));
-    const scheduleMap = new Map(schedules.map((s) => [s.studentId, s]));
+      .orderBy(desc(dailySchedules.scheduleDate), desc(dailySchedules.id));
 
-    const enriched = allStudents.map((st) => ({
-      ...st,
-      todaySchedule: scheduleMap.get(st.id) || null,
-    }));
+    const dateScheduleMap = new Map<number, typeof schedules[number]>();
+    const latestScheduleMap = new Map<number, typeof schedules[number]>();
+    for (const s of schedules) {
+      if (s.scheduleDate === dateStr && !dateScheduleMap.has(s.studentId)) {
+        dateScheduleMap.set(s.studentId, s);
+      }
+      if (s.status !== 'cancelled' && !latestScheduleMap.has(s.studentId)) {
+        latestScheduleMap.set(s.studentId, s);
+      }
+    }
+
+    const enriched = allStudents.map((st) => {
+      const hasCoords = Boolean(
+        typeof st.latitude === 'number' &&
+          typeof st.longitude === 'number' &&
+          !isNaN(st.latitude) &&
+          !isNaN(st.longitude) &&
+          st.latitude !== 0 &&
+          st.longitude !== 0 &&
+          isLocationInPakistan(st.latitude, st.longitude)
+      );
+      const hasAddress = Boolean(st.homeAddress && st.homeAddress.trim().length > 0);
+      const hasValidLocation = hasCoords && hasAddress;
+
+      const latestBooking = latestScheduleMap.get(st.id) || null;
+      const bookingHasMismatch = Boolean(
+        latestBooking &&
+          hasValidLocation &&
+          (Math.abs((latestBooking.pickupLat || 0) - st.latitude) > 0.002 ||
+            Math.abs((latestBooking.pickupLng || 0) - st.longitude) > 0.002 ||
+            !latestBooking.isLocationConfirmed)
+      );
+
+      let locationIssue: string | null = null;
+      if (!hasCoords || !hasAddress) {
+        locationIssue = 'Missing or unverified pickup coordinates';
+      } else if (!st.isLocationConfirmed) {
+        locationIssue = 'Saved coordinates awaiting confirmation';
+      } else if (bookingHasMismatch) {
+        locationIssue = 'Booking pickup differs from saved student address';
+      }
+
+      return {
+        ...st,
+        hasValidLocation,
+        locationIssue,
+        todaySchedule: dateScheduleMap.get(st.id) || null,
+        latestBooking,
+      };
+    });
 
     res.json(enriched);
   } catch (err: any) {
@@ -3740,7 +3967,87 @@ app.get('/api/admin/students', authenticateUser, requireAdmin, async (req, res) 
   }
 });
 
-// Admin Drivers
+// Admin Explicit Student Pickup Location Confirmation / Update
+app.put('/api/admin/students/:id/pickup-location', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const studentId = Number(req.params.id);
+    const { address, area, latitude, longitude, syncBookings } = req.body;
+
+    if (!studentId || Number.isNaN(studentId)) {
+      return res.status(400).json({ error: 'Valid student ID is required.' });
+    }
+
+    const numLat = typeof latitude === 'number' ? latitude : parseFloat(latitude);
+    const numLng = typeof longitude === 'number' ? longitude : parseFloat(longitude);
+    const cleanAddress = typeof address === 'string' ? address.trim() : '';
+    const cleanArea = typeof area === 'string' ? area.trim() : '';
+
+    if (!cleanAddress || isNaN(numLat) || isNaN(numLng) || numLat === 0 || numLng === 0) {
+      return res.status(400).json({ error: 'A valid pickup address and exact coordinates are required.' });
+    }
+    if (!isLocationInPakistan(numLat, numLng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
+
+    const existing = await db
+      .select()
+      .from(studentProfiles)
+      .where(eq(studentProfiles.id, studentId))
+      .limit(1);
+
+    if (existing.length === 0) {
+      return res.status(404).json({ error: 'Student profile not found.' });
+    }
+
+    const [updatedStudent] = await db
+      .update(studentProfiles)
+      .set({
+        homeAddress: cleanAddress,
+        pickupArea: cleanArea || existing[0].pickupArea,
+        latitude: numLat,
+        longitude: numLng,
+        isLocationConfirmed: true,
+        updatedAt: new Date(),
+      })
+      .where(eq(studentProfiles.id, studentId))
+      .returning();
+
+    if (syncBookings !== false) {
+      await db
+        .update(dailySchedules)
+        .set({
+          pickupAddress: cleanAddress,
+          pickupArea: cleanArea || existing[0].pickupArea,
+          pickupLat: numLat,
+          pickupLng: numLng,
+          isLocationConfirmed: true,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(dailySchedules.studentId, studentId),
+            ne(dailySchedules.status, 'cancelled'),
+            or(
+              eq(dailySchedules.isLocationConfirmed, false),
+              eq(dailySchedules.pickupLat, 0),
+              eq(dailySchedules.pickupLng, 0)
+            )
+          )
+        );
+    }
+
+    res.json({
+      success: true,
+      message: 'Student pickup location confirmed and saved.',
+      student: updatedStudent,
+    });
+  } catch (err: any) {
+    console.error('Admin update student location error:', err);
+    res.status(500).json({ error: 'Failed to update student pickup location.' });
+  }
+});
+
+// Admin Drivers (genuine registered driver accounts only; never returns inactive legacy/demo records)
 app.get('/api/admin/drivers', authenticateUser, requireAdmin, async (_req, res) => {
   try {
     const rows = await db
@@ -3754,7 +4061,7 @@ app.get('/api/admin/drivers', authenticateUser, requireAdmin, async (_req, res) 
       .innerJoin(users, eq(users.id, driverProfiles.userId))
       .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
       .leftJoin(driverLocations, eq(driverLocations.driverId, driverProfiles.id))
-      .where(ne(driverProfiles.status, 'inactive'))
+      .where(and(ne(driverProfiles.status, 'inactive'), eq(users.role, 'driver')))
       .orderBy(driverProfiles.id);
 
     const formatted = rows.map((r) => ({
@@ -3778,7 +4085,7 @@ app.get('/api/admin/drivers', authenticateUser, requireAdmin, async (_req, res) 
   }
 });
 
-// Admin Trips
+// Admin Trips (manual / accepted trips overview)
 app.get('/api/admin/trips', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
@@ -3853,93 +4160,33 @@ app.get('/api/admin/trips', authenticateUser, requireAdmin, async (req, res) => 
   }
 });
 
-// Admin Fleet Live
-app.get('/api/admin/fleet-live', authenticateUser, requireAdmin, async (_req, res) => {
-  try {
-    const locs = await db
-      .select({
-        location: driverLocations,
-        driver: driverProfiles,
-        driverUser: users,
-        vehicle: vehicles,
-      })
-      .from(driverLocations)
-      .innerJoin(driverProfiles, eq(driverProfiles.id, driverLocations.driverId))
-      .innerJoin(users, eq(users.id, driverProfiles.userId))
-      .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
-      .where(eq(driverProfiles.status, 'approved'));
-
-    const formattedDrivers = locs.map((l) => {
-      const isLive = isDriverLocationLiveAndFresh(l.location);
-      const locObj = {
-        latitude: isLive ? l.location.latitude : 0,
-        longitude: isLive ? l.location.longitude : 0,
-        heading: isLive ? l.location.heading : 0,
-        speed: isLive ? l.location.speed : 0,
-        isSharing: isLive,
-        lastAddress: isLive ? l.location.lastAddress : '',
-        updatedAt: l.location.updatedAt,
-      };
-      return {
-        id: l.driver.id,
-        driverId: l.driver.id,
-        name: l.driverUser.fullName,
-        phone: l.driver.phone,
-        ...locObj,
-        location: locObj,
-        vehicle: l.vehicle
-          ? {
-              model: l.vehicle.model,
-              regNumber: l.vehicle.registrationNumber,
-              capacity: l.vehicle.capacity,
-            }
-          : null,
-      };
-    });
-
-    res.json({ drivers: formattedDrivers });
-  } catch (err: any) {
-    console.error('Admin fleet-live error:', err);
-    res.status(500).json({ error: 'Failed to fetch fleet live data' });
-  }
-});
-
-// Admin Run Assignment
-app.post('/api/admin/run-assignment', authenticateUser, requireAdmin, async (req, res) => {
-  try {
-    const { date } = req.body;
-    const targetDate = date || new Date().toISOString().split('T')[0];
-    const result = await runIntelligentAssignment(targetDate);
-    res.json({ ...result, info: 'Optimization algorithm executed successfully.' });
-  } catch (err: any) {
-    console.error('Admin run assignment error:', err);
-    res.status(500).json({ error: 'Failed to run assignment algorithm' });
-  }
-});
-
-// Admin Reassign Driver
+// Admin Manual Reassign Driver on an existing Trip
 const handleReassignDriver = async (req: AuthRequest, res: express.Response) => {
   try {
     const tripId = Number(req.params.id);
     const { driverId } = req.body;
 
     const driver = await db
-      .select()
+      .select({
+        profile: driverProfiles,
+        role: users.role,
+      })
       .from(driverProfiles)
+      .innerJoin(users, eq(users.id, driverProfiles.userId))
       .where(eq(driverProfiles.id, Number(driverId)));
     if (driver.length === 0) {
       return res.status(404).json({ error: 'Driver not found' });
     }
-    if (driver[0].status !== 'approved') {
+    if (driver[0].role !== 'driver' || driver[0].profile.status !== 'approved') {
       return res.status(400).json({ error: 'Only approved drivers can be assigned to trips.' });
     }
 
-    const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driver[0].id));
+    const v = await db.select().from(vehicles).where(eq(vehicles.driverId, driver[0].profile.id));
 
     await db
       .update(trips)
       .set({
-        driverId: driver[0].id,
+        driverId: driver[0].profile.id,
         vehicleId: v[0]?.id || null,
       })
       .where(eq(trips.id, tripId));
@@ -3953,7 +4200,7 @@ const handleReassignDriver = async (req: AuthRequest, res: express.Response) => 
 app.post('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin, handleReassignDriver);
 app.put('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin, handleReassignDriver);
 
-// Admin Add Student
+// Admin Add Student (never invents default coordinates)
 app.post('/api/admin/students', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const { fullName, email, phone, studentIdNumber, gender, homeAddress, pickupArea, latitude, longitude } = req.body;
@@ -3961,29 +4208,57 @@ app.post('/api/admin/students', authenticateUser, requireAdmin, async (req, res)
       return res.status(400).json({ error: 'Full name and email are required.' });
     }
 
-    const uid = 'student-' + Date.now();
+    const cleanEmail = String(email).toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    const existingUser = await db
+      .select({ id: users.id, role: users.role })
+      .from(users)
+      .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+      .limit(1);
+    if (existingUser.length > 0) {
+      return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
+
+    const numLat = latitude !== undefined && latitude !== null ? Number(latitude) : 0;
+    const numLng = longitude !== undefined && longitude !== null ? Number(longitude) : 0;
+    const hasCoords = Boolean(
+      !isNaN(numLat) &&
+        !isNaN(numLng) &&
+        numLat !== 0 &&
+        numLng !== 0 &&
+        isLocationInPakistan(numLat, numLng) &&
+        homeAddress?.trim()
+    );
+
+    if ((numLat !== 0 || numLng !== 0) && !isLocationInPakistan(numLat, numLng)) {
+      return res.status(400).json({ error: PAKISTAN_LOCATION_ERROR_MSG });
+    }
+
+    const uid = `student-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const [newUser] = await db
       .insert(users)
       .values({
         uid,
-        email: email.toLowerCase().trim(),
-        fullName: fullName.trim(),
+        email: cleanEmail,
+        fullName: String(fullName).trim(),
         phone: phone?.trim() || '',
         role: 'student',
       })
       .returning();
 
-    const hasCoords = Boolean(latitude && longitude && Number(latitude) !== 0 && Number(longitude) !== 0);
     const [newProfile] = await db
       .insert(studentProfiles)
       .values({
         userId: newUser.id,
         studentIdNumber: studentIdNumber?.trim() || '',
         gender: gender || 'female',
-        homeAddress: homeAddress?.trim() || '',
-        pickupArea: pickupArea?.trim() || '',
-        latitude: hasCoords ? Number(latitude) : 0,
-        longitude: hasCoords ? Number(longitude) : 0,
+        homeAddress: hasCoords ? String(homeAddress).trim() : '',
+        pickupArea: hasCoords ? pickupArea?.trim() || '' : '',
+        latitude: hasCoords ? numLat : 0,
+        longitude: hasCoords ? numLng : 0,
         isLocationConfirmed: hasCoords,
         defaultDestinationAddress: '',
         defaultDestinationLat: 0,

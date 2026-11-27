@@ -145,7 +145,7 @@ function AppContent() {
                     ? 'Student Pass'
                     : currentUser.role === 'driver'
                     ? 'Driver Terminal'
-                    : 'Admin Control'}
+                    : 'Rove Admin'}
                 </span>
               </div>
               <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium hidden sm:block">

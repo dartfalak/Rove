@@ -165,14 +165,15 @@ export interface DriverTrip {
 export interface OverviewStats {
   totalStudents: number;
   totalDrivers: number;
+  totalDriversRegistered?: number;
   totalVehicles: number;
-  totalFleetCapacity: number;
   activeDailySchedules: number;
   scheduledTrips: number;
-  activeSharingDrivers: number;
+  activeSharingDrivers?: number;
   pendingDriversCount?: number;
   approvedDriversCount?: number;
   rejectedDriversCount?: number;
   totalRidesToday?: number;
+  totalBookings?: number;
   activeTrips?: number;
 }

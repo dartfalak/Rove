@@ -42,6 +42,7 @@ interface TransportationMapProps {
   pickupLegendLabel?: string;
   dropoffLegendLabel?: string;
   onSelectLocation?: (lat: number, lng: number) => void;
+  focusTarget?: { lat: number; lng: number; zoom?: number; token: number } | null;
 }
 
 export const TransportationMap: React.FC<TransportationMapProps> = ({
@@ -60,6 +61,7 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
   pickupLegendLabel = 'Pickup',
   dropoffLegendLabel = 'Drop-off',
   onSelectLocation,
+  focusTarget = null,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -265,13 +267,21 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
         driverMarkerRef.current = marker;
       }
 
+      const escapeHtml = (val: string) =>
+        val
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+
       const popupContent = `
         <div class="p-1.5 font-sans min-w-[160px]">
-          <p class="font-extrabold text-sm text-slate-900 dark:text-white">${m.title}</p>
-          ${m.subtitle ? `<p class="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">${m.subtitle}</p>` : ''}
+          <p class="font-extrabold text-sm text-slate-900 dark:text-white">${escapeHtml(m.title)}</p>
+          ${m.subtitle ? `<p class="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">${escapeHtml(m.subtitle)}</p>` : ''}
           ${
             m.badge
-              ? `<span class="inline-block mt-1.5 bg-slate-900 dark:bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs">${m.badge}</span>`
+              ? `<span class="inline-block mt-1.5 bg-slate-900 dark:bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs">${escapeHtml(m.badge)}</span>`
               : ''
           }
         </div>
@@ -289,9 +299,16 @@ export const TransportationMap: React.FC<TransportationMapProps> = ({
 
     if (bounds.isValid() && (markers.length > 0 || effectiveRoute.length > 0) && staticKey !== lastBoundsKeyRef.current) {
       lastBoundsKeyRef.current = staticKey;
-      map.fitBounds(bounds, { padding: [45, 45], maxZoom: 16 });
+      map.fitBounds(bounds, { padding: [45, 45], maxZoom: 15 });
     }
   }, [markers, routePoints, showRouteLine]);
+
+  // Smoothly focus on an explicit marker when requested
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !focusTarget || !focusTarget.lat || !focusTarget.lng) return;
+    map.flyTo([focusTarget.lat, focusTarget.lng], focusTarget.zoom || 16, { duration: 0.9 });
+  }, [focusTarget?.token]);
 
   // Center on Route
   const handleFitRoute = () => {

@@ -29,7 +29,7 @@ export const studentProfiles = pgTable('student_profiles', {
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull()
     .unique(),
-  studentIdNumber: text('student_id_number').notNull(),
+  studentIdNumber: text('student_id_number').notNull().unique(),
   gender: text('gender').notNull().default('female'), // 'female' | 'male' | 'other'
   homeAddress: text('home_address').notNull().default(''),
   pickupArea: text('pickup_area').notNull().default('University Town'),

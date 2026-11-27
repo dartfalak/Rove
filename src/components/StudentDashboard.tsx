@@ -347,6 +347,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   };
 
   const [showProfileModal, setShowProfileModal] = useState<boolean>(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [profileForm, setProfileForm] = useState({
     fullName: currentUser.fullName,
     phone: currentUser.phone,
@@ -732,6 +733,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    setProfileError(null);
     try {
       const res = await fetch('/api/student/profile', {
         method: 'PUT',
@@ -739,7 +741,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         body: JSON.stringify({
           fullName: profileForm.fullName,
           phone: profileForm.phone,
-          studentIdNumber: profileForm.studentIdNumber,
+          studentIdNumber: profileForm.studentIdNumber.trim().toUpperCase(),
           gender: profileForm.gender,
           homeAddress: profileForm.homeAddress,
           pickupArea: pickupArea,
@@ -748,12 +750,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         }),
       });
 
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        setProfileError(null);
         setShowProfileModal(false);
         fetchSchedule(selectedDate);
+      } else {
+        setProfileError(data.error || 'Failed to update profile.');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to update profile:', err);
+      setProfileError(err?.message || 'Failed to update profile.');
     }
   };
 
@@ -1597,6 +1604,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
 
             <form onSubmit={handleSaveProfile} className="space-y-4 pt-4">
+              {profileError && (
+                <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {profileError}
+                </div>
+              )}
               <div className="p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between">
                 <span className="font-bold uppercase text-slate-500 dark:text-slate-400">Account Email</span>
                 <span className="font-mono text-slate-800 dark:text-slate-200 lowercase">{formatDisplayEmail(currentUser.email)}</span>

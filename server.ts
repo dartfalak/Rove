@@ -361,6 +361,13 @@ function getRoleTamperingError(body: Record<string, any>, expectedRole: 'student
   return null;
 }
 
+function normalizeStudentId(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+}
+
 // Student Sign-Up (strictly assigns role = 'student', blocks role switching and tampering)
 app.post('/api/auth/student/register', async (req, res) => {
   try {
@@ -394,6 +401,11 @@ app.post('/api/auth/student/register', async (req, res) => {
         .json({ error: 'Full name, email, password, Student ID, and phone number are required.' });
     }
 
+    const cleanStudentId = normalizeStudentId(studentIdNumber);
+    if (!cleanStudentId) {
+      return res.status(400).json({ error: 'A valid Student ID is required.' });
+    }
+
     const cleanEmail = String(email).toLowerCase().trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
@@ -421,6 +433,18 @@ app.post('/api/auth/student/register', async (req, res) => {
         });
       }
       return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
+
+    const existingStudentId = await db
+      .select({ id: studentProfiles.id })
+      .from(studentProfiles)
+      .where(sql`upper(trim(${studentProfiles.studentIdNumber})) = ${cleanStudentId}`)
+      .limit(1);
+
+    if (existingStudentId.length > 0) {
+      return res.status(409).json({
+        error: `Student ID "${cleanStudentId}" is already registered to another student account.`,
+      });
     }
 
     const hasProvidedLocation = Boolean(
@@ -455,6 +479,19 @@ app.post('/api/auth/student/register', async (req, res) => {
         });
       }
 
+      const duplicateSidCheck = await tx
+        .select({ id: studentProfiles.id })
+        .from(studentProfiles)
+        .where(sql`upper(trim(${studentProfiles.studentIdNumber})) = ${cleanStudentId}`)
+        .limit(1);
+
+      if (duplicateSidCheck.length > 0) {
+        throw Object.assign(
+          new Error(`Student ID "${cleanStudentId}" is already registered to another student account.`),
+          { statusCode: 409 }
+        );
+      }
+
       const [newUser] = await tx
         .insert(users)
         .values({
@@ -471,7 +508,7 @@ app.post('/api/auth/student/register', async (req, res) => {
         .insert(studentProfiles)
         .values({
           userId: newUser.id,
-          studentIdNumber: String(studentIdNumber).trim(),
+          studentIdNumber: cleanStudentId,
           gender: gender || 'female',
           homeAddress: hasProvidedLocation ? homeAddress.trim() : '',
           pickupArea: pickupArea && typeof pickupArea === 'string' ? pickupArea.trim() : '',
@@ -511,6 +548,11 @@ app.post('/api/auth/student/register', async (req, res) => {
   } catch (err: any) {
     if (err?.statusCode === 403 || err?.statusCode === 409 || err?.statusCode === 400) {
       return res.status(err.statusCode).json({ error: err.message });
+    }
+    if (err?.code === '23505') {
+      return res.status(409).json({
+        error: 'A student account with this email or Student ID already exists.',
+      });
     }
     console.error('Student registration error:', err);
     res.status(500).json({ error: 'Registration failed. Please check inputs and try again.' });
@@ -1201,7 +1243,7 @@ app.get('/api/student/dashboard', authenticateUser, requireStudent, async (req: 
         .insert(studentProfiles)
         .values({
           userId: user.id,
-          studentIdNumber: '',
+          studentIdNumber: `PENDING-${user.id}`,
           gender: 'female',
           homeAddress: '',
           pickupArea: '',
@@ -1468,7 +1510,7 @@ app.post('/api/student/request-ride', authenticateUser, requireStudent, async (r
         .insert(studentProfiles)
         .values({
           userId: user.id,
-          studentIdNumber: '',
+          studentIdNumber: `PENDING-${user.id}`,
           gender: 'female',
           homeAddress: '',
           pickupArea: '',
@@ -1796,7 +1838,7 @@ app.post('/api/student/update-pickup-location', authenticateUser, requireStudent
         .insert(studentProfiles)
         .values({
           userId: user.id,
-          studentIdNumber: '',
+          studentIdNumber: `PENDING-${user.id}`,
           gender: 'female',
           homeAddress: (address && typeof address === 'string' && address.trim()) || `Doorstep Pickup (${numLat.toFixed(5)}, ${numLng.toFixed(5)})`,
           pickupArea: (area && typeof area === 'string' && area.trim()) || '',
@@ -1896,7 +1938,7 @@ app.post('/api/student/update-destination', authenticateUser, requireStudent, as
         .insert(studentProfiles)
         .values({
           userId: user.id,
-          studentIdNumber: '',
+          studentIdNumber: `PENDING-${user.id}`,
           gender: 'female',
           homeAddress: '',
           pickupArea: '',
@@ -2000,6 +2042,30 @@ app.put('/api/student/profile', authenticateUser, requireStudent, async (req: Au
     const user = req.user!;
     const { fullName, phone, studentIdNumber, gender, homeAddress, pickupArea, latitude, longitude } = req.body;
 
+    let cleanStudentId: string | undefined;
+    if (studentIdNumber !== undefined) {
+      const normalized = normalizeStudentId(studentIdNumber);
+      if (!normalized) {
+        return res.status(400).json({ error: 'Student ID cannot be empty.' });
+      }
+      const conflict = await db
+        .select({ id: studentProfiles.id })
+        .from(studentProfiles)
+        .where(
+          and(
+            ne(studentProfiles.userId, user.id),
+            sql`upper(trim(${studentProfiles.studentIdNumber})) = ${normalized}`
+          )
+        )
+        .limit(1);
+      if (conflict.length > 0) {
+        return res.status(409).json({
+          error: `Student ID "${normalized}" is already registered to another student account.`,
+        });
+      }
+      cleanStudentId = normalized;
+    }
+
     if (fullName || phone) {
       await db
         .update(users)
@@ -2030,7 +2096,7 @@ app.put('/api/student/profile', authenticateUser, requireStudent, async (req: Au
     await db
       .update(studentProfiles)
       .set({
-        studentIdNumber: studentIdNumber || undefined,
+        studentIdNumber: cleanStudentId || undefined,
         gender: gender || undefined,
         homeAddress: homeAddress || undefined,
         pickupArea: pickupArea || undefined,
@@ -2043,6 +2109,9 @@ app.put('/api/student/profile', authenticateUser, requireStudent, async (req: Au
 
     res.json({ success: true, message: 'Profile updated successfully.' });
   } catch (err: any) {
+    if (err?.code === '23505') {
+      return res.status(409).json({ error: 'This Student ID is already registered to another student.' });
+    }
     console.error('Update student profile error:', err);
     res.status(500).json({ error: 'Failed to update profile' });
   }
@@ -3849,6 +3918,176 @@ app.get('/api/admin/users', authenticateUser, requireAdmin, async (_req, res) =>
   }
 });
 
+// Helper: Safely delete a Driver account by driverProfiles.id while protecting completed history & student bookings
+async function safelyDeleteDriverByProfileId(driverProfileId: number) {
+  const rows = await db
+    .select({
+      driver: driverProfiles,
+      user: users,
+    })
+    .from(driverProfiles)
+    .innerJoin(users, eq(users.id, driverProfiles.userId))
+    .where(eq(driverProfiles.id, driverProfileId))
+    .limit(1);
+
+  if (rows.length === 0) {
+    return { status: 404 as const, error: 'Driver record not found.' };
+  }
+
+  const { driver, user: driverUser } = rows[0];
+  if (driverUser.role === 'admin' || driver.status === 'inactive') {
+    return { status: 403 as const, error: 'Administrator and legacy historical accounts cannot be deleted.' };
+  }
+  if (driverUser.role !== 'driver') {
+    return { status: 403 as const, error: 'Selected account is not a driver.' };
+  }
+
+  const driverTrips = await db
+    .select({ id: trips.id, status: trips.status, vehicleId: trips.vehicleId })
+    .from(trips)
+    .where(eq(trips.driverId, driver.id));
+
+  const hasProtectedTrips = driverTrips.some(
+    (t) => t.status === 'on_the_way' || t.status === 'completed'
+  );
+  if (hasProtectedTrips) {
+    return {
+      status: 409 as const,
+      error:
+        'This driver has active or completed ride history and cannot be permanently deleted. Set their status to Rejected instead to revoke access while preserving history.',
+    };
+  }
+
+  await db.transaction(async (tx) => {
+    const driverTripIds = driverTrips.map((t) => t.id);
+
+    if (driverTripIds.length > 0) {
+      const affectedAssignments = await tx
+        .select({ scheduleId: driverAssignments.scheduleId })
+        .from(driverAssignments)
+        .where(inArray(driverAssignments.tripId, driverTripIds));
+
+      const affectedScheduleIds = Array.from(
+        new Set(affectedAssignments.map((a) => a.scheduleId))
+      );
+
+      await tx.delete(driverAssignments).where(inArray(driverAssignments.tripId, driverTripIds));
+      await tx
+        .update(driverLocations)
+        .set({ activeTripId: null, gpsMode: null, isSharing: false, speed: 0, lastAddress: '' })
+        .where(eq(driverLocations.driverId, driver.id));
+      await tx.delete(trips).where(inArray(trips.id, driverTripIds));
+
+      if (affectedScheduleIds.length > 0) {
+        await tx
+          .update(dailySchedules)
+          .set({ status: 'scheduled', updatedAt: new Date() })
+          .where(
+            and(
+              inArray(dailySchedules.id, affectedScheduleIds),
+              ne(dailySchedules.status, 'cancelled')
+            )
+          );
+      }
+    }
+
+    await tx.delete(driverLocations).where(eq(driverLocations.driverId, driver.id));
+
+    // Delete vehicles owned exclusively by this driver if no remaining trips reference them
+    const ownedVehicles = await tx
+      .select({ id: vehicles.id })
+      .from(vehicles)
+      .where(eq(vehicles.driverId, driver.id));
+
+    for (const v of ownedVehicles) {
+      const remainingTripRefs = await tx
+        .select({ id: trips.id })
+        .from(trips)
+        .where(eq(trips.vehicleId, v.id))
+        .limit(1);
+      if (remainingTripRefs.length === 0) {
+        await tx.delete(vehicles).where(eq(vehicles.id, v.id));
+      } else {
+        await tx.update(vehicles).set({ driverId: null }).where(eq(vehicles.id, v.id));
+      }
+    }
+
+    const cleanEmail = (driverUser.email || '').toLowerCase().trim();
+    if (cleanEmail) {
+      await tx
+        .delete(approvedDriverEmails)
+        .where(sql`lower(trim(${approvedDriverEmails.email})) = ${cleanEmail}`);
+    }
+
+    await tx.delete(driverProfiles).where(eq(driverProfiles.id, driver.id));
+    await tx.delete(users).where(eq(users.id, driverUser.id));
+  });
+
+  await broadcastAllDriversIncomingSync('driver:removed');
+
+  return {
+    status: 200 as const,
+    deletedDriverId: driver.id,
+    deletedUserId: driverUser.id,
+    fullName: driverUser.fullName,
+  };
+}
+
+// Helper: Safely delete a Student account by studentProfiles.id while protecting active in-progress trips
+async function safelyDeleteStudentByProfileId(studentProfileId: number) {
+  const rows = await db
+    .select({
+      student: studentProfiles,
+      user: users,
+    })
+    .from(studentProfiles)
+    .innerJoin(users, eq(users.id, studentProfiles.userId))
+    .where(eq(studentProfiles.id, studentProfileId))
+    .limit(1);
+
+  if (rows.length === 0) {
+    return { status: 404 as const, error: 'Student account not found.' };
+  }
+
+  const { student, user: studentUser } = rows[0];
+  if (studentUser.role === 'admin') {
+    return { status: 403 as const, error: 'Administrator accounts cannot be deleted.' };
+  }
+
+  const activeTrips = await db
+    .select({ tripId: trips.id })
+    .from(driverAssignments)
+    .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+    .where(
+      and(
+        eq(driverAssignments.studentId, student.id),
+        eq(trips.status, 'on_the_way')
+      )
+    )
+    .limit(1);
+
+  if (activeTrips.length > 0) {
+    return {
+      status: 409 as const,
+      error: 'Cannot delete a student while they are on an active in-progress trip.',
+    };
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.delete(driverAssignments).where(eq(driverAssignments.studentId, student.id));
+    await tx.delete(dailySchedules).where(eq(dailySchedules.studentId, student.id));
+    await tx.delete(studentProfiles).where(eq(studentProfiles.id, student.id));
+    await tx.delete(users).where(eq(users.id, studentUser.id));
+  });
+
+  return {
+    status: 200 as const,
+    deletedStudentId: student.id,
+    deletedUserId: studentUser.id,
+    fullName: studentUser.fullName,
+  };
+}
+
 app.delete('/api/admin/users/:id', authenticateUser, requireAdmin, async (req: AuthRequest, res) => {
   try {
     const targetUserId = Number(req.params.id);
@@ -3872,6 +4111,36 @@ app.delete('/api/admin/users/:id', authenticateUser, requireAdmin, async (req: A
       return res.status(403).json({ error: 'Administrator accounts cannot be deleted here.' });
     }
 
+    if (found[0].role === 'driver') {
+      const dp = await db
+        .select({ id: driverProfiles.id })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.userId, targetUserId))
+        .limit(1);
+      if (dp.length > 0) {
+        const result = await safelyDeleteDriverByProfileId(dp[0].id);
+        if ('error' in result) {
+          return res.status(result.status).json({ error: result.error });
+        }
+        return res.json({ success: true, message: `Driver "${result.fullName}" removed successfully.` });
+      }
+    }
+
+    if (found[0].role === 'student') {
+      const sp = await db
+        .select({ id: studentProfiles.id })
+        .from(studentProfiles)
+        .where(eq(studentProfiles.userId, targetUserId))
+        .limit(1);
+      if (sp.length > 0) {
+        const result = await safelyDeleteStudentByProfileId(sp[0].id);
+        if ('error' in result) {
+          return res.status(result.status).json({ error: result.error });
+        }
+        return res.json({ success: true, message: `Student "${result.fullName}" removed successfully.` });
+      }
+    }
+
     await db.delete(users).where(eq(users.id, targetUserId));
     res.json({ success: true, message: 'User removed successfully.' });
   } catch (err: any) {
@@ -3880,7 +4149,7 @@ app.delete('/api/admin/users/:id', authenticateUser, requireAdmin, async (req: A
   }
 });
 
-// Admin Students (retrieves exact saved pickup coordinates & verification state for each student)
+// Admin Students & Bookings (each unique student returned once with full booking history & assigned drivers)
 app.get('/api/admin/students', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const dateStr = (req.query.date as string) || new Date().toISOString().split('T')[0];
@@ -3909,14 +4178,104 @@ app.get('/api/admin/students', authenticateUser, requireAdmin, async (req, res) 
       .from(dailySchedules)
       .orderBy(desc(dailySchedules.scheduleDate), desc(dailySchedules.id));
 
-    const dateScheduleMap = new Map<number, typeof schedules[number]>();
-    const latestScheduleMap = new Map<number, typeof schedules[number]>();
+    const scheduleIds = schedules.map((s) => s.id);
+    const assignmentByScheduleId = new Map<
+      number,
+      {
+        driverId: number;
+        fullName: string;
+        phone: string;
+        status: string;
+        vehicleModel: string;
+        vehicleRegistrationNumber: string;
+        tripId: number;
+        tripStatus: string;
+        hasCompletedTrip: boolean;
+      }
+    >();
+
+    if (scheduleIds.length > 0) {
+      const assignmentRows = await db
+        .select({
+          scheduleId: driverAssignments.scheduleId,
+          assignmentStatus: driverAssignments.status,
+          tripId: trips.id,
+          tripType: trips.tripType,
+          tripStatus: trips.status,
+          driverId: driverProfiles.id,
+          driverStatus: driverProfiles.status,
+          driverPhone: driverProfiles.phone,
+          driverName: users.fullName,
+          driverUserPhone: users.phone,
+          vehicleModel: vehicles.model,
+          vehicleRegNumber: vehicles.registrationNumber,
+        })
+        .from(driverAssignments)
+        .innerJoin(trips, eq(trips.id, driverAssignments.tripId))
+        .innerJoin(driverProfiles, eq(driverProfiles.id, trips.driverId))
+        .innerJoin(users, eq(users.id, driverProfiles.userId))
+        .leftJoin(vehicles, eq(vehicles.driverId, driverProfiles.id))
+        .where(inArray(driverAssignments.scheduleId, scheduleIds));
+
+      for (const a of assignmentRows) {
+        const existing = assignmentByScheduleId.get(a.scheduleId);
+        const completed = a.tripStatus === 'completed' || a.assignmentStatus === 'dropped';
+        if (!existing || a.tripType === 'pickup') {
+          assignmentByScheduleId.set(a.scheduleId, {
+            driverId: a.driverId,
+            fullName: a.driverName,
+            phone: a.driverPhone || a.driverUserPhone,
+            status: a.driverStatus,
+            vehicleModel: a.vehicleModel || '',
+            vehicleRegistrationNumber: a.vehicleRegNumber || '',
+            tripId: a.tripId,
+            tripStatus: a.tripStatus,
+            hasCompletedTrip: Boolean(existing?.hasCompletedTrip || completed),
+          });
+        } else if (completed) {
+          existing.hasCompletedTrip = true;
+        }
+      }
+    }
+
+    const bookingsByStudentId = new Map<number, any[]>();
+    const dateScheduleMap = new Map<number, any>();
+    const latestScheduleMap = new Map<number, any>();
+
     for (const s of schedules) {
+      const pLat = s.pickupLat || 0;
+      const pLng = s.pickupLng || 0;
+      const formattedBooking = {
+        id: s.id,
+        scheduleDate: s.scheduleDate,
+        isSelectedDate: s.scheduleDate === dateStr,
+        classStartTime: s.classStartTime || s.pickupTiming,
+        pickupTiming: s.pickupTiming,
+        dropoffTiming: s.dropoffTiming,
+        pickupArea: s.pickupArea,
+        pickupAddress: s.pickupAddress,
+        pickupLat: pLat,
+        pickupLng: pLng,
+        isLocationConfirmed: s.isLocationConfirmed,
+        hasValidLocation: Boolean(
+          pLat !== 0 && pLng !== 0 && isLocationInPakistan(pLat, pLng) && s.pickupAddress?.trim()
+        ),
+        destinationAddress: s.destinationAddress,
+        status: s.status,
+        createdAt: s.createdAt,
+        assignedDriver: assignmentByScheduleId.get(s.id) || null,
+      };
+
+      if (!bookingsByStudentId.has(s.studentId)) {
+        bookingsByStudentId.set(s.studentId, []);
+      }
+      bookingsByStudentId.get(s.studentId)!.push(formattedBooking);
+
       if (s.scheduleDate === dateStr && !dateScheduleMap.has(s.studentId)) {
-        dateScheduleMap.set(s.studentId, s);
+        dateScheduleMap.set(s.studentId, formattedBooking);
       }
       if (s.status !== 'cancelled' && !latestScheduleMap.has(s.studentId)) {
-        latestScheduleMap.set(s.studentId, s);
+        latestScheduleMap.set(s.studentId, formattedBooking);
       }
     }
 
@@ -3957,6 +4316,7 @@ app.get('/api/admin/students', authenticateUser, requireAdmin, async (req, res) 
         locationIssue,
         todaySchedule: dateScheduleMap.get(st.id) || null,
         latestBooking,
+        bookings: bookingsByStudentId.get(st.id) || [],
       };
     });
 
@@ -4085,6 +4445,30 @@ app.get('/api/admin/drivers', authenticateUser, requireAdmin, async (_req, res) 
   }
 });
 
+// Admin Delete Driver by driverProfiles.id (protects completed/active trips and student bookings)
+app.delete('/api/admin/drivers/:id', authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const driverProfileId = Number(req.params.id);
+    if (!driverProfileId || Number.isNaN(driverProfileId)) {
+      return res.status(400).json({ error: 'Valid driver ID is required.' });
+    }
+
+    const result = await safelyDeleteDriverByProfileId(driverProfileId);
+    if ('error' in result) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    res.json({
+      success: true,
+      message: `Driver "${result.fullName}" deleted successfully.`,
+      deletedDriverId: result.deletedDriverId,
+    });
+  } catch (err: any) {
+    console.error('Admin delete driver error:', err);
+    res.status(500).json({ error: 'Failed to delete driver account.' });
+  }
+});
+
 // Admin Trips (manual / accepted trips overview)
 app.get('/api/admin/trips', authenticateUser, requireAdmin, async (req, res) => {
   try {
@@ -4200,12 +4584,17 @@ const handleReassignDriver = async (req: AuthRequest, res: express.Response) => 
 app.post('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin, handleReassignDriver);
 app.put('/api/admin/trips/:id/reassign-driver', authenticateUser, requireAdmin, handleReassignDriver);
 
-// Admin Add Student (never invents default coordinates)
+// Admin Add Student (enforces unique Student ID and never invents default coordinates)
 app.post('/api/admin/students', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const { fullName, email, phone, studentIdNumber, gender, homeAddress, pickupArea, latitude, longitude } = req.body;
-    if (!fullName || !email) {
-      return res.status(400).json({ error: 'Full name and email are required.' });
+    if (!fullName || !email || !studentIdNumber) {
+      return res.status(400).json({ error: 'Full name, email, and Student ID are required.' });
+    }
+
+    const cleanStudentId = normalizeStudentId(studentIdNumber);
+    if (!cleanStudentId) {
+      return res.status(400).json({ error: 'A valid Student ID is required.' });
     }
 
     const cleanEmail = String(email).toLowerCase().trim();
@@ -4220,6 +4609,17 @@ app.post('/api/admin/students', authenticateUser, requireAdmin, async (req, res)
       .limit(1);
     if (existingUser.length > 0) {
       return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
+
+    const existingSid = await db
+      .select({ id: studentProfiles.id })
+      .from(studentProfiles)
+      .where(sql`upper(trim(${studentProfiles.studentIdNumber})) = ${cleanStudentId}`)
+      .limit(1);
+    if (existingSid.length > 0) {
+      return res.status(409).json({
+        error: `Student ID "${cleanStudentId}" is already registered to another student account.`,
+      });
     }
 
     const numLat = latitude !== undefined && latitude !== null ? Number(latitude) : 0;
@@ -4238,50 +4638,62 @@ app.post('/api/admin/students', authenticateUser, requireAdmin, async (req, res)
     }
 
     const uid = `student-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-    const [newUser] = await db
-      .insert(users)
-      .values({
-        uid,
-        email: cleanEmail,
-        fullName: String(fullName).trim(),
-        phone: phone?.trim() || '',
-        role: 'student',
-      })
-      .returning();
+    const created = await db.transaction(async (tx) => {
+      const [newUser] = await tx
+        .insert(users)
+        .values({
+          uid,
+          email: cleanEmail,
+          fullName: String(fullName).trim(),
+          phone: phone?.trim() || '',
+          role: 'student',
+        })
+        .returning();
 
-    const [newProfile] = await db
-      .insert(studentProfiles)
-      .values({
-        userId: newUser.id,
-        studentIdNumber: studentIdNumber?.trim() || '',
-        gender: gender || 'female',
-        homeAddress: hasCoords ? String(homeAddress).trim() : '',
-        pickupArea: hasCoords ? pickupArea?.trim() || '' : '',
-        latitude: hasCoords ? numLat : 0,
-        longitude: hasCoords ? numLng : 0,
-        isLocationConfirmed: hasCoords,
-        defaultDestinationAddress: '',
-        defaultDestinationLat: 0,
-        defaultDestinationLng: 0,
-      })
-      .returning();
+      const [newProfile] = await tx
+        .insert(studentProfiles)
+        .values({
+          userId: newUser.id,
+          studentIdNumber: cleanStudentId,
+          gender: gender || 'female',
+          homeAddress: hasCoords ? String(homeAddress).trim() : '',
+          pickupArea: hasCoords ? pickupArea?.trim() || '' : '',
+          latitude: hasCoords ? numLat : 0,
+          longitude: hasCoords ? numLng : 0,
+          isLocationConfirmed: hasCoords,
+          defaultDestinationAddress: '',
+          defaultDestinationLat: 0,
+          defaultDestinationLng: 0,
+        })
+        .returning();
 
-    res.json({ success: true, student: { ...newProfile, user: newUser } });
+      return { newUser, newProfile };
+    });
+
+    res.json({ success: true, student: { ...created.newProfile, user: created.newUser } });
   } catch (err: any) {
+    if (err?.code === '23505') {
+      return res.status(409).json({
+        error: 'A student account with this email or Student ID already exists.',
+      });
+    }
     console.error('Admin create student error:', err);
     res.status(500).json({ error: 'Failed to create student' });
   }
 });
 
-// Admin Delete Student
+// Admin Delete Student by studentProfiles.id (protects active rides)
 app.delete('/api/admin/students/:id', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const profileId = Number(req.params.id);
-    const profile = await db.select().from(studentProfiles).where(eq(studentProfiles.id, profileId));
-    if (profile.length > 0) {
-      await db.delete(users).where(eq(users.id, profile[0].userId));
+    if (!profileId || Number.isNaN(profileId)) {
+      return res.status(400).json({ error: 'Valid student ID is required.' });
     }
-    res.json({ success: true, message: 'Student removed successfully.' });
+    const result = await safelyDeleteStudentByProfileId(profileId);
+    if ('error' in result) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.json({ success: true, message: `Student "${result.fullName}" removed successfully.` });
   } catch (err: any) {
     console.error('Admin delete student error:', err);
     res.status(500).json({ error: 'Failed to delete student' });

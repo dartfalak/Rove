@@ -166,12 +166,13 @@ export const requireDriver = async (
     const driverStatus = driverRecord[0].status;
     if (driverStatus === 'pending_approval') {
       return res.status(403).json({
-        error: 'Your driver account is pending approval by the administrator. Please contact Rove transport office.',
+        error:
+          'Your registration is pending admin approval. You’ll be able to access the Driver Portal once your account is approved.',
       });
     }
     if (driverStatus === 'rejected') {
       return res.status(403).json({
-        error: 'Your driver account registration has been rejected by the administrator.',
+        error: 'Your driver registration was rejected by the administrator. You cannot access the Driver Portal.',
       });
     }
     if (driverStatus !== 'approved') {

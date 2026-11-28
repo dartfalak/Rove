@@ -244,13 +244,21 @@ app.get('/api/auth/me', authenticateUser, async (req: AuthRequest, res) => {
         .where(eq(driverProfiles.userId, user.id));
       profileData = driver[0] || null;
 
-      if (profileData) {
-        const vehicle = await db
-          .select()
-          .from(vehicles)
-          .where(eq(vehicles.driverId, profileData.id));
-        vehicleData = vehicle[0] || null;
+      if (!profileData || profileData.status !== 'approved') {
+        const msg =
+          profileData?.status === 'pending_approval'
+            ? 'Your registration is pending admin approval. You’ll be able to access the Driver Portal once your account is approved.'
+            : profileData?.status === 'rejected'
+            ? 'Your driver registration was rejected by the administrator. You cannot access the Driver Portal.'
+            : 'Access denied: Driver account is not approved.';
+        return res.status(403).json({ error: msg, driverStatus: profileData?.status || 'unapproved' });
       }
+
+      const vehicle = await db
+        .select()
+        .from(vehicles)
+        .where(eq(vehicles.driverId, profileData.id));
+      vehicleData = vehicle[0] || null;
     }
 
     res.json({
@@ -637,6 +645,8 @@ app.post('/api/auth/student/login', async (req, res) => {
 
 function normalizePhoneDigits(phone: string): string {
   const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.startsWith('0092') && digits.length >= 14) return digits.slice(2, 14);
+  if (digits.startsWith('920') && digits.length === 13) return `92${digits.slice(3)}`;
   if (digits.startsWith('92') && digits.length >= 12) return digits.slice(0, 12);
   if (digits.startsWith('0') && digits.length === 11) return `92${digits.slice(1)}`;
   if (digits.startsWith('3') && digits.length === 10) return `92${digits}`;
@@ -850,14 +860,24 @@ app.post('/api/auth/driver/login', async (req, res) => {
     } else {
       const targetDigits = normalizePhoneDigits(rawIdentifier);
       const driverCandidates = await db
-        .select()
+        .select({
+          user: users,
+          driverPhone: driverProfiles.phone,
+        })
         .from(users)
+        .leftJoin(driverProfiles, eq(driverProfiles.userId, users.id))
         .where(eq(users.role, 'driver'));
-      foundUsers = driverCandidates.filter(
-        (u) =>
-          (targetDigits && normalizePhoneDigits(u.phone) === targetDigits) ||
-          u.phone.trim() === rawIdentifier
-      );
+
+      foundUsers = driverCandidates
+        .filter(
+          (row) =>
+            (targetDigits &&
+              (normalizePhoneDigits(row.user.phone) === targetDigits ||
+                normalizePhoneDigits(row.driverPhone || '') === targetDigits)) ||
+            row.user.phone.trim() === rawIdentifier ||
+            (row.driverPhone || '').trim() === rawIdentifier
+        )
+        .map((row) => row.user);
     }
 
     if (foundUsers.length === 0) {
@@ -898,16 +918,20 @@ app.post('/api/auth/driver/login', async (req, res) => {
     const driverStatus = driverRecord[0].status;
     if (driverStatus === 'pending_approval') {
       return res.status(403).json({
-        error: 'Your driver account is pending approval by the administrator. Please contact Rove transport office.',
+        driverStatus: 'pending_approval',
+        error:
+          'Your registration is pending admin approval. You’ll be able to access the Driver Portal once your account is approved.',
       });
     }
     if (driverStatus === 'rejected') {
       return res.status(403).json({
-        error: 'Your driver account registration has been rejected by the administrator.',
+        driverStatus: 'rejected',
+        error: 'Your driver registration was rejected by the administrator. You cannot access the Driver Portal.',
       });
     }
     if (driverStatus !== 'approved') {
       return res.status(403).json({
+        driverStatus,
         error: 'Access denied: Driver account is not approved.',
       });
     }
@@ -921,7 +945,8 @@ app.post('/api/auth/driver/login', async (req, res) => {
         .limit(1);
       if (whitelistRows.length > 0 && whitelistRows[0].status === 'revoked') {
         return res.status(403).json({
-          error: 'Your driver authorization has been revoked by the administrator.',
+          driverStatus: 'rejected',
+          error: 'Your driver registration was rejected or revoked by the administrator.',
         });
       }
     }
@@ -3612,15 +3637,15 @@ app.post('/api/admin/revoke-driver-email', authenticateUser, requireAdmin, async
   }
 });
 
-// Update driver account status (strictly allows approved / pending_approval / rejected)
+// Update driver account status (strictly allows approved / rejected; pending_approval is automatic initial default)
 app.post('/api/admin/update-driver-status', authenticateUser, requireAdmin, async (req, res) => {
   try {
     const { driverId, status } = req.body;
     if (!driverId || !status) {
       return res.status(400).json({ error: 'Driver ID and status are required.' });
     }
-    if (status !== 'approved' && status !== 'pending_approval' && status !== 'rejected') {
-      return res.status(400).json({ error: 'Invalid driver status. Allowed: approved, pending_approval, rejected.' });
+    if (status !== 'approved' && status !== 'rejected') {
+      return res.status(400).json({ error: 'Invalid driver status. Allowed: approved, rejected.' });
     }
 
     const existingDrv = await db
@@ -3672,6 +3697,13 @@ app.post('/api/admin/update-driver-status', authenticateUser, requireAdmin, asyn
         .set({ isSharing: false, gpsMode: null, activeTripId: null, updatedAt: new Date() })
         .where(eq(driverLocations.driverId, Number(driverId)));
     }
+
+    notifyUserIds([existingDrv[0].userId], {
+      type: 'sync:refresh',
+      reason: 'driver:status_updated',
+      status,
+      timestamp: Date.now(),
+    });
 
     res.json({
       success: true,

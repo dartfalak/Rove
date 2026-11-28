@@ -221,7 +221,17 @@ function AppContent() {
         {currentUser.role === 'student' ? (
           <StudentDashboard currentUser={currentUser} onLogout={handleLogout} />
         ) : currentUser.role === 'driver' ? (
-          <DriverDashboard currentUser={currentUser} onLogout={handleLogout} />
+          <DriverDashboard
+            currentUser={currentUser}
+            onLogout={handleLogout}
+            onSessionRevoked={() => {
+              localStorage.removeItem('rove_auth_token');
+              localStorage.removeItem('uniride_auth_token');
+              setAuthToken(null);
+              setCurrentUser(null);
+              driverGpsSession.stopOnLogout().catch(() => {});
+            }}
+          />
         ) : (
           <AdminDashboard currentUser={currentUser} />
         )}

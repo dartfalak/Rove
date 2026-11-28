@@ -157,8 +157,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     return () => clearInterval(interval);
   }, [selectedDate]);
 
-  // Approve / Reject / Set Pending driver registration
-  const handleUpdateDriverStatus = async (driverId: number, status: 'approved' | 'rejected' | 'pending_approval') => {
+  // Approve or Reject driver registration (Pending is automatic default on registration)
+  const handleUpdateDriverStatus = async (driverId: number, status: 'approved' | 'rejected') => {
     clearActionTimer();
     setActionMsg(null);
     setErrorMsg(null);
@@ -746,7 +746,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                               : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
                           }`}
                         >
-                          {status === 'pending_approval' ? 'Pending' : status}
+                          {status === 'pending_approval'
+                            ? 'PENDING'
+                            : status === 'approved'
+                            ? 'APPROVED'
+                            : status === 'rejected'
+                            ? 'REJECTED'
+                            : String(status).toUpperCase()}
                         </span>
                         {status === 'approved' && (
                           <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
@@ -756,33 +762,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
                       </div>
                     </td>
                     <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
-                      {status !== 'approved' && (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateDriverStatus(d.driver.id, 'approved')}
-                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] transition cursor-pointer"
-                        >
-                          Approve
-                        </button>
-                      )}
-                      {status !== 'rejected' && (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateDriverStatus(d.driver.id, 'rejected')}
-                          className="px-2.5 py-1 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-lg font-bold text-[11px] transition cursor-pointer"
-                        >
-                          Reject
-                        </button>
-                      )}
-                      {status !== 'pending_approval' && (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateDriverStatus(d.driver.id, 'pending_approval')}
-                          className="px-2.5 py-1 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-lg font-bold text-[11px] transition cursor-pointer"
-                        >
-                          Set Pending
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={status === 'approved'}
+                        onClick={() => handleUpdateDriverStatus(d.driver.id, 'approved')}
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${
+                          status === 'approved'
+                            ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 opacity-60 cursor-not-allowed'
+                            : 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                        }`}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={status === 'rejected'}
+                        onClick={() => handleUpdateDriverStatus(d.driver.id, 'rejected')}
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition border ${
+                          status === 'rejected'
+                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 opacity-60 cursor-not-allowed'
+                            : 'bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 cursor-pointer'
+                        }`}
+                      >
+                        Reject
+                      </button>
                       <button
                         type="button"
                         data-testid={`delete-driver-btn-${d.driver.id}`}

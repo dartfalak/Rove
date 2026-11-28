@@ -14,6 +14,7 @@ import {
   Sparkles,
   Shield,
   KeyRound,
+  Clock,
 } from 'lucide-react';
 import { User } from '../types.ts';
 import { LocationSearchInput, SelectedLocation } from './LocationSearchInput.tsx';
@@ -47,6 +48,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   // Loading, Success & Error states
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [authNoticeType, setAuthNoticeType] = useState<'error' | 'pending'>('error');
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Initial Form Templates
@@ -180,6 +182,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   const handleDriverSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setAuthNoticeType('error');
     setSuccessMsg(null);
 
     if (authMode === 'login') {
@@ -201,12 +204,22 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
+          if (data.driverStatus === 'pending_approval') {
+            setAuthNoticeType('pending');
+            setErrorMsg(
+              data.error ||
+                'Your registration is pending admin approval. You’ll be able to access the Driver Portal once your account is approved.'
+            );
+            return;
+          }
+          setAuthNoticeType('error');
           throw new Error(data.error || 'Invalid driver credentials. Please try again.');
         }
 
         onAuthSuccess(data.token, data.user);
       } catch (err: any) {
         if (err.name === 'TypeError' || err.message?.includes('fetch') || err.message?.includes('Failed to fetch')) {
+          setAuthNoticeType('error');
           setErrorMsg('Unable to connect to server. Please check your network connection.');
         } else {
           setErrorMsg(err.message || 'Sign-in failed. Please verify your credentials.');
@@ -245,7 +258,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       }
 
       if (data.requiresAdminApproval || !data.token) {
-        setDriverLoginIdentifier(optionalEmail ? optionalEmail.toLowerCase() : phoneCheck.formatted);
+        setDriverLoginIdentifier('');
         setDriverForm({ ...initialDriverForm });
         setAuthMode('login');
         setSuccessMsg(
@@ -376,7 +389,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               onClick={() => {
                 setSelectedRole('driver');
                 setAuthMode('login');
+                setDriverLoginIdentifier('');
+                setDriverForm({ ...initialDriverForm });
                 setErrorMsg(null);
+                setAuthNoticeType('error');
                 setSuccessMsg(null);
               }}
               className="group relative bg-white hover:bg-emerald-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-emerald-500/60 dark:border-slate-800 dark:hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 flex flex-col justify-between cursor-pointer"
@@ -461,7 +477,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 type="button"
                 onClick={() => {
                   setAuthMode('login');
+                  setDriverLoginIdentifier('');
+                  setDriverForm((prev) => ({ ...prev, password: '' }));
                   setErrorMsg(null);
+                  setAuthNoticeType('error');
                   setSuccessMsg(null);
                 }}
                 className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
@@ -476,7 +495,9 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 type="button"
                 onClick={() => {
                   setAuthMode('register');
+                  setDriverLoginIdentifier('');
                   setErrorMsg(null);
+                  setAuthNoticeType('error');
                   setSuccessMsg(null);
                 }}
                 className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${
@@ -550,9 +571,17 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
           {errorMsg && (
             <div
               data-testid="auth-form-error"
-              className="mb-4 p-3 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs rounded-xl flex items-center gap-2 animate-in fade-in"
+              className={`mb-4 p-3 text-xs rounded-xl flex items-center gap-2 animate-in fade-in border ${
+                authNoticeType === 'pending'
+                  ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300'
+                  : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300'
+              }`}
             >
-              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              {authNoticeType === 'pending' ? (
+                <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              )}
               <span>{errorMsg}</span>
             </div>
           )}
@@ -819,10 +848,11 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     <input
                       type="text"
                       required
+                      autoComplete="off"
                       data-testid="driver-login-identifier"
                       value={driverLoginIdentifier}
                       onChange={(e) => setDriverLoginIdentifier(e.target.value)}
-                      placeholder="+92 3XX XXXXXXX or driver email"
+                      placeholder="Enter phone number or email"
                       className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                   </div>

@@ -22,8 +22,6 @@ import {
   ChevronDown,
   ChevronUp,
   Route,
-  Edit3,
-  Trash2,
 } from 'lucide-react';
 import { User, DriverTrip, Vehicle, DriverProfile } from '../types.ts';
 import { TransportationMap, MapMarker } from './TransportationMap.tsx';
@@ -36,9 +34,10 @@ import { getAuthHeaders } from '../utils/authHeaders.ts';
 interface DriverDashboardProps {
   currentUser: User;
   onLogout?: () => void;
+  onSessionRevoked?: () => void;
 }
 
-export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, onLogout }) => {
+export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, onSessionRevoked }) => {
   const todayStr = new Date().toISOString().split('T')[0];
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
 
@@ -85,23 +84,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
   const [updatingTripId, setUpdatingTripId] = useState<number | null>(null);
   const [updatingAssignmentId, setUpdatingAssignmentId] = useState<number | null>(null);
 
-  // Driver Vehicle Information Modal State
-  const [showVehicleModal, setShowVehicleModal] = useState<boolean>(false);
-  const [vehicleForm, setVehicleForm] = useState<{
-    model: string;
-    registrationNumber: string;
-    color: string;
-    capacity: string;
-  }>({
-    model: '',
-    registrationNumber: '',
-    color: '',
-    capacity: '',
-  });
-  const [savingVehicle, setSavingVehicle] = useState<boolean>(false);
-  const [clearingVehicle, setClearingVehicle] = useState<boolean>(false);
-  const [vehicleError, setVehicleError] = useState<string | null>(null);
-
   const gpsIsSharing = gpsState.status !== 'stopped';
   const effectiveCoords = gpsState.coords;
 
@@ -110,6 +92,10 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       const res = await fetch(`/api/driver/dashboard?date=${date}`, {
         headers: getAuthHeaders(),
       });
+      if (res.status === 401 || res.status === 403) {
+        onSessionRevoked?.();
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         setDriverProfile(data.driver);
@@ -471,80 +457,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       setActionError('Network error updating stop status.');
     } finally {
       setUpdatingAssignmentId(null);
-    }
-  };
-
-  // Vehicle Details Management
-  const openVehicleModal = () => {
-    setVehicleError(null);
-    setVehicleForm({
-      model: vehicle?.model?.trim() || '',
-      registrationNumber: vehicle?.registrationNumber?.trim() || '',
-      color: vehicle?.color?.trim() || '',
-      capacity: vehicle?.capacity ? String(vehicle.capacity) : '',
-    });
-    setShowVehicleModal(true);
-  };
-
-  const handleSaveVehicle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (savingVehicle) return;
-    setVehicleError(null);
-
-    const registrationNumber = vehicleForm.registrationNumber.trim().toUpperCase();
-
-    if (!registrationNumber) {
-      setVehicleError('Please enter your vehicle registration / plate number.');
-      return;
-    }
-
-    setSavingVehicle(true);
-    try {
-      const res = await fetch('/api/driver/vehicle', {
-        method: 'PUT',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ registrationNumber }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setVehicleError(data.error || 'Failed to save vehicle details.');
-        return;
-      }
-      setVehicle(data.vehicle || null);
-      setShowVehicleModal(false);
-      setActionSuccess('Vehicle plate number saved and linked to your driver account.');
-      await fetchDriverData(selectedDate);
-      setTimeout(() => setActionSuccess(null), 4000);
-    } catch {
-      setVehicleError('Network error while saving vehicle details.');
-    } finally {
-      setSavingVehicle(false);
-    }
-  };
-
-  const handleClearVehicle = async () => {
-    if (clearingVehicle) return;
-    setVehicleError(null);
-    setClearingVehicle(true);
-    try {
-      const res = await fetch('/api/driver/vehicle', {
-        method: 'DELETE',
-        headers: getAuthHeaders(),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setVehicleError(data.error || 'Failed to clear vehicle details.');
-        return;
-      }
-      setVehicle(null);
-      setShowVehicleModal(false);
-      setActionSuccess('Vehicle details removed.');
-      await fetchDriverData(selectedDate);
-      setTimeout(() => setActionSuccess(null), 4000);
-    } catch {
-      setVehicleError('Network error while clearing vehicle details.');
-    } finally {
-      setClearingVehicle(false);
     }
   };
 
@@ -1008,66 +920,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           Refresh Trips & Student Requests
         </button>
-      </div>
-
-      {/* MY VEHICLE INFORMATION CARD */}
-      <div
-        data-testid="driver-vehicle-card"
-        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm transition-colors duration-200"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0">
-              <Car className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">My Vehicle Details</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Only your vehicle plate number is shown to your assigned students.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {vehicle && (
-              <button
-                type="button"
-                onClick={handleClearVehicle}
-                disabled={clearingVehicle}
-                data-testid="clear-vehicle-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{clearingVehicle ? 'Clearing...' : 'Clear Vehicle'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={openVehicleModal}
-              data-testid="edit-vehicle-btn"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>{vehicle ? 'Edit Vehicle Details' : 'Add Vehicle Details'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="pt-4">
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 max-w-sm">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Plate Number
-            </div>
-            <div
-              data-testid="driver-vehicle-plate"
-              className={`text-sm font-bold mt-0.5 truncate ${
-                vehicle?.registrationNumber?.trim() ? 'text-slate-900 dark:text-white font-mono' : 'text-slate-400 dark:text-slate-500 italic'
-              }`}
-            >
-              {vehicle?.registrationNumber?.trim() || 'Not provided'}
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* INCOMING RIDE REQUESTS SECTION */}
@@ -1912,80 +1764,6 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
                 Understood
               </button>
             </div>
-          </div>
-        </div>
-      )}
-      {/* DRIVER VEHICLE DETAILS MODAL */}
-      {showVehicleModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden text-left">
-            <div className="p-5 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center">
-                  <Car className="w-5 h-5 text-emerald-400" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold">
-                    {vehicle ? 'Edit Vehicle Details' : 'Add Vehicle Details'}
-                  </h3>
-                  <p className="text-xs text-slate-300">
-                    Saved directly to your authenticated driver profile
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowVehicleModal(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
-                title="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveVehicle} className="p-5 space-y-4">
-              {vehicleError && (
-                <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 rounded-xl text-xs font-semibold flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                  <span>{vehicleError}</span>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Registration / Plate Number <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={vehicleForm.registrationNumber}
-                  onChange={(e) =>
-                    setVehicleForm((f) => ({ ...f, registrationNumber: e.target.value.toUpperCase() }))
-                  }
-                  placeholder="e.g. ICT-782"
-                  data-testid="vehicle-input-plate"
-                  className="w-full px-3 py-2 text-sm font-mono uppercase border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowVehicleModal(false)}
-                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingVehicle}
-                  data-testid="save-vehicle-btn"
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50 cursor-pointer"
-                >
-                  {savingVehicle ? 'Saving...' : 'Save Vehicle Details'}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

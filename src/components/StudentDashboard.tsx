@@ -40,6 +40,7 @@ interface StudentDashboardProps {
   currentUser: User;
   onRefreshUser?: () => void;
   onLogout?: () => void;
+  onNavigateHome?: () => void;
 }
 
 const PICKUP_OPTIONS = ['8:00 AM', '11:00 AM', '2:00 PM'];
@@ -48,6 +49,7 @@ const DROPOFF_OPTIONS = ['11:00 AM', '2:00 PM', '3:00 PM', '5:00 PM'];
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   currentUser,
   onLogout,
+  onNavigateHome,
 }) => {
   const todayStr = new Date().toISOString().split('T')[0];
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
@@ -829,11 +831,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       <div className="bg-gradient-to-r from-indigo-50 via-white to-blue-50 dark:from-slate-900 dark:via-indigo-950 dark:to-slate-900 text-slate-900 dark:text-white rounded-2xl p-6 sm:p-8 shadow-sm dark:shadow-xl border border-indigo-200/80 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-6 transition-colors duration-200">
         <div>
           <div className="flex items-center gap-3 flex-wrap mb-3">
-            <img
-              src="/rove-logo.webp"
-              alt="Rove"
-              className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0 ring-1 ring-slate-900/10 dark:ring-white/10"
-            />
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              data-testid="student-banner-logo-btn"
+              title="Go to Rove Home"
+              aria-label="Go to Rove Home"
+              className="inline-flex items-center cursor-pointer rounded-lg p-0.5 -m-0.5 hover:opacity-90 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 shrink-0"
+            >
+              <img
+                src="/rove-logo.webp"
+                alt="Rove"
+                className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0 ring-1 ring-slate-900/10 dark:ring-white/10"
+              />
+            </button>
             <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-indigo-200 dark:border-indigo-500/30">
               <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               Student Transportation Dashboard

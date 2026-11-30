@@ -28,6 +28,7 @@ import { getAuthHeaders } from '../utils/authHeaders.ts';
 
 interface AdminDashboardProps {
   currentUser: User;
+  onNavigateHome?: () => void;
 }
 
 interface DeleteTargetState {
@@ -37,7 +38,7 @@ interface DeleteTargetState {
   subtitle?: string;
 }
 
-export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }) => {
   const todayStr = new Date().toISOString().split('T')[0];
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
 
@@ -419,7 +420,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
     <div className="space-y-6 max-w-7xl mx-auto pb-16">
       {/* HEADER */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
+        <button
+          type="button"
+          onClick={onNavigateHome}
+          data-testid="admin-banner-logo-btn"
+          title="Go to Rove Home"
+          aria-label="Go to Rove Home"
+          className="flex items-center gap-3.5 text-left cursor-pointer rounded-xl p-1 -m-1 hover:bg-slate-100/70 dark:hover:bg-slate-800/50 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+        >
           <img
             src="/rove-logo.webp"
             alt="Rove"
@@ -438,7 +446,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
               Manage student profiles, pickup locations, driver approvals, and manual ride assignments.
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Date Filter & Refresh */}
         <div className="flex items-center gap-2.5 bg-slate-50 dark:bg-slate-800/80 p-2 rounded-xl border border-slate-200 dark:border-slate-700 self-start sm:self-auto">
@@ -544,9 +552,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
               <MapPin className="w-4 h-4 text-rose-600 dark:text-rose-400" />
               Student Pickup Locations ({studentMapMarkers.length} Saved Pins)
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Displays each registered student&apos;s exact saved database pickup coordinates. Click any student below to inspect or confirm their pin.
-            </p>
           </div>
         </div>
 

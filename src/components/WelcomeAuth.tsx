@@ -26,13 +26,21 @@ import {
   formatPakistaniPhoneInput,
 } from '../utils/phoneValidation.ts';
 import { validateSignupPassword } from '../utils/passwordValidation.ts';
-import { ThemeToggle } from '../utils/theme.tsx';
+import { ThemeToggle, useTheme } from '../utils/theme.tsx';
 
 interface WelcomeAuthProps {
   onAuthSuccess: (token: string, user: User) => void;
+  activeUser?: User | null;
+  onResumePortal?: () => void;
 }
 
-export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
+export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
+  onAuthSuccess,
+  activeUser = null,
+  onResumePortal,
+}) => {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const [selectedRole, setSelectedRole] = useState<'student' | 'driver' | 'admin' | null>(null);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
 
@@ -358,33 +366,74 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
     }
   };
 
+  const handleLogoHomeClick = () => {
+    setSelectedRole(null);
+    setErrorMsg(null);
+    setAuthNoticeType('error');
+    setSuccessMsg(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-100 via-blue-50/50 to-indigo-100 dark:from-slate-900 dark:via-slate-950 dark:to-indigo-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8 relative transition-colors duration-200">
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8 relative overflow-x-hidden transition-colors duration-200">
+      {/* DYNAMIC LIGHT/DARK CAMPUS BACKGROUND IMAGES */}
+      <div
+        aria-hidden="true"
+        data-testid="campus-bg-light"
+        className={`fixed inset-0 z-0 pointer-events-none bg-[url('/assets/aistudio/lightmode_85798650.webp')] bg-cover bg-center bg-no-repeat transition-opacity duration-500 ${
+          isDark ? 'opacity-0' : 'opacity-100'
+        }`}
+      />
+      <div
+        aria-hidden="true"
+        data-testid="campus-bg-dark"
+        className={`fixed inset-0 z-0 pointer-events-none bg-[url('/assets/aistudio/darkmode_ba4ab746.webp')] bg-cover bg-center bg-no-repeat transition-opacity duration-500 ${
+          isDark ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+      {/* SUBTLE TRANSLUCENT READABILITY OVERLAY */}
+      <div
+        aria-hidden="true"
+        data-testid="campus-bg-overlay"
+        className="fixed inset-0 z-0 pointer-events-none bg-gradient-to-b from-white/55 via-white/35 to-white/55 dark:from-slate-950/70 dark:via-slate-950/50 dark:to-slate-950/70 transition-colors duration-300"
+      />
+
       {/* TOP-RIGHT THEME TOGGLE */}
       <div className="fixed top-4 right-4 z-30">
         <ThemeToggle />
       </div>
 
-      {/* BRAND HEADER */}
-      <div className="text-center max-w-xl mx-auto mb-6 sm:mb-8 flex flex-col items-center">
+      {/* CLICKABLE BRAND HEADER (Navigates to Home role-selection screen) */}
+      <button
+        type="button"
+        onClick={handleLogoHomeClick}
+        data-testid="rove-logo-home-btn"
+        title="Go to Rove Home"
+        aria-label="Go to Rove Home"
+        className="relative z-10 text-center max-w-xl mx-auto mb-6 sm:mb-8 flex flex-col items-center cursor-pointer rounded-2xl p-1.5 hover:opacity-95 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      >
         <img
           src="/rove-logo.webp"
           alt="Rove"
           className="h-20 sm:h-24 w-auto object-contain rounded-2xl shadow-lg"
         />
-        <p className="text-slate-600 dark:text-slate-400 text-sm sm:text-base font-medium mt-2.5 tracking-wide">
+        <p className="text-slate-800 dark:text-slate-100 text-sm sm:text-base font-semibold mt-2.5 tracking-wide drop-shadow-xs">
           Your campus. Your ride
         </p>
-      </div>
+      </button>
 
       {/* STAGE 1: ROLE SELECTION WELCOME SCREEN (Student & Driver only for public registration) */}
       {!selectedRole && (
-        <div className="w-full max-w-3xl space-y-6 animate-in fade-in zoom-in-95 duration-200">
+        <div className="relative z-10 w-full max-w-3xl space-y-6 animate-in fade-in zoom-in-95 duration-200">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* STUDENT EXPERIENCE CARD */}
             <button
               type="button"
               onClick={() => {
+                if (activeUser?.role === 'student' && onResumePortal) {
+                  onResumePortal();
+                  return;
+                }
                 setSelectedRole('student');
                 setAuthMode('login');
                 setShowLoginPassword(false);
@@ -393,7 +442,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 setAuthNoticeType('error');
                 setSuccessMsg(null);
               }}
-              className="group relative bg-white hover:bg-blue-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-blue-500/60 dark:border-slate-800 dark:hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 flex flex-col justify-between cursor-pointer"
+              className="group relative bg-white/90 hover:bg-white/95 dark:bg-slate-900/85 dark:hover:bg-slate-900/95 border border-slate-200/90 hover:border-blue-500/60 dark:border-slate-800 dark:hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 backdrop-blur-md flex flex-col justify-between cursor-pointer"
             >
               <div>
                 <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-600/20 dark:text-blue-400 dark:border-blue-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
@@ -420,6 +469,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
             <button
               type="button"
               onClick={() => {
+                if (activeUser?.role === 'driver' && onResumePortal) {
+                  onResumePortal();
+                  return;
+                }
                 setSelectedRole('driver');
                 setAuthMode('login');
                 setShowLoginPassword(false);
@@ -429,7 +482,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 setAuthNoticeType('error');
                 setSuccessMsg(null);
               }}
-              className="group relative bg-white hover:bg-emerald-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-emerald-500/60 dark:border-slate-800 dark:hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 flex flex-col justify-between cursor-pointer"
+              className="group relative bg-white/90 hover:bg-white/95 dark:bg-slate-900/85 dark:hover:bg-slate-900/95 border border-slate-200/90 hover:border-emerald-500/60 dark:border-slate-800 dark:hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 backdrop-blur-md flex flex-col justify-between cursor-pointer"
             >
               <div>
                 <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-600/20 dark:text-emerald-400 dark:border-emerald-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
@@ -459,13 +512,17 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               type="button"
               data-testid="admin-portal-entry-btn"
               onClick={() => {
+                if (activeUser?.role === 'admin' && onResumePortal) {
+                  onResumePortal();
+                  return;
+                }
                 setSelectedRole('admin');
                 setAdminMode('login');
                 setShowLoginPassword(false);
                 setErrorMsg(null);
                 setSuccessMsg(null);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-purple-700 dark:text-slate-400 dark:hover:text-purple-300 bg-white/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 hover:border-purple-300 dark:hover:border-purple-700/60 transition cursor-pointer shadow-xs"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:text-purple-700 dark:text-slate-300 dark:hover:text-purple-300 bg-white/85 hover:bg-white/95 dark:bg-slate-900/80 dark:hover:bg-slate-900/95 border border-slate-200/90 dark:border-slate-800 hover:border-purple-300 dark:hover:border-purple-700/60 transition cursor-pointer shadow-sm backdrop-blur-sm"
             >
               <Shield className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
               Admin Portal Access
@@ -476,7 +533,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
       {/* STAGE 2: AUTHENTICATION FORM (STUDENT, DRIVER, OR RESTRICTED ADMIN) */}
       {selectedRole && (
-        <div className="w-full max-w-lg bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-200">
+        <div className="relative z-10 w-full max-w-lg bg-white/95 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-200">
           {/* Back button & Role indicator */}
           <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800 mb-6">
             <button

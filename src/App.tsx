@@ -21,6 +21,7 @@ function AppContent() {
     localStorage.getItem('rove_auth_token') || localStorage.getItem('uniride_auth_token')
   );
   const [loading, setLoading] = useState<boolean>(true);
+  const [showHomePage, setShowHomePage] = useState<boolean>(false);
 
   // Fetch current user from session token
   const fetchCurrentUser = async (tokenToUse?: string) => {
@@ -72,6 +73,12 @@ function AppContent() {
     driverGpsSession.resetAuthLock();
     setAuthToken(token);
     setCurrentUser(user);
+    setShowHomePage(false);
+  };
+
+  const navigateToHome = () => {
+    setShowHomePage(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
@@ -93,6 +100,7 @@ function AppContent() {
     localStorage.removeItem('uniride_auth_token');
     setAuthToken(null);
     setCurrentUser(null);
+    setShowHomePage(false);
 
     await driverGpsSession.stopOnLogout(logoutUid, capturedToken);
   };
@@ -113,24 +121,37 @@ function AppContent() {
     );
   }
 
-  // If not logged in, show the Welcome & Authentication Page
-  if (!currentUser) {
-    return <WelcomeAuth onAuthSuccess={handleAuthSuccess} />;
+  // If not logged in or user clicked a Rove logo to view Home, show the Welcome & Role Selection Page
+  if (!currentUser || showHomePage) {
+    return (
+      <WelcomeAuth
+        onAuthSuccess={handleAuthSuccess}
+        activeUser={currentUser}
+        onResumePortal={() => setShowHomePage(false)}
+      />
+    );
   }
 
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 flex flex-col font-sans text-slate-800 dark:text-slate-100 transition-colors duration-200">
       {/* SEPARATE ROLE-SPECIFIC NAVBAR */}
       <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-slate-900 dark:text-white sticky top-0 z-40 border-b border-slate-200 dark:border-slate-800 shadow-xs transition-colors duration-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
-          {/* Logo & Brand */}
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="w-full max-w-[1440px] mx-auto px-2.5 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Clickable Logo & Brand Area */}
+          <button
+            type="button"
+            onClick={navigateToHome}
+            data-testid="navbar-logo-home-btn"
+            title="Go to Rove Home"
+            aria-label="Go to Rove Home"
+            className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left cursor-pointer rounded-xl p-1 -ml-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/60 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 shrink-0"
+          >
             <img
               src="/rove-logo.webp"
               alt="Rove"
-              className="h-10 sm:h-11 w-auto object-contain rounded-lg shrink-0 shadow-2xs ring-1 ring-slate-900/10 dark:ring-white/10"
+              className="h-8 sm:h-11 w-auto object-contain rounded-lg shrink-0 shadow-2xs ring-1 ring-slate-900/10 dark:ring-white/10"
             />
-            <div className="min-w-0">
+            <div className="min-w-0 hidden sm:block">
               <div className="flex items-center gap-2">
                 <span
                   className={`px-2 py-0.5 text-[10px] font-extrabold uppercase rounded-full border ${
@@ -148,23 +169,23 @@ function AppContent() {
                     : 'Rove Admin'}
                 </span>
               </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium hidden sm:block">
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
                 Your campus. Your ride
               </p>
             </div>
-          </div>
+          </button>
 
           {/* Header Controls (L -> R): Email | Name & Profile Icon | Circular Theme Toggle | Sign Out */}
           <div
             data-testid="header-right-controls"
-            className="ml-auto flex items-center justify-end gap-2.5 sm:gap-3.5 min-w-0 shrink-0"
+            className="ml-auto flex items-center justify-end gap-1.5 sm:gap-3 min-w-0 flex-1"
           >
             {/* 1. User Email or Phone */}
             {(formatDisplayEmail(currentUser.email) || currentUser.phone) && (
               <span
                 data-testid="header-user-email"
                 title={formatDisplayEmail(currentUser.email) || currentUser.phone}
-                className="hidden sm:inline-flex items-center text-xs font-medium text-slate-500 dark:text-slate-400 lowercase truncate max-w-[150px] md:max-w-[220px] lg:max-w-[280px] pr-2.5 border-r border-slate-200 dark:border-slate-700/80"
+                className="inline-block text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 lowercase truncate min-w-0 max-w-[78px] sm:max-w-[180px] md:max-w-[230px] lg:max-w-[280px] pr-1.5 sm:pr-2.5 border-r border-slate-200 dark:border-slate-700/80"
               >
                 {formatDisplayEmail(currentUser.email) || currentUser.phone}
               </span>
@@ -173,13 +194,17 @@ function AppContent() {
             {/* 2. User Name / Profile & Profile Icon */}
             <div
               data-testid="header-user-profile"
-              className="flex items-center gap-2.5 shrink-0"
+              className="flex items-center gap-1.5 sm:gap-2.5 min-w-0"
             >
-              <span className="hidden md:inline-block text-xs font-bold text-slate-900 dark:text-white whitespace-nowrap max-w-[160px] truncate">
+              <span
+                data-testid="header-user-name"
+                title={formatDisplayName(currentUser.fullName)}
+                className="inline-block text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white whitespace-nowrap min-w-0 max-w-[68px] sm:max-w-[140px] md:max-w-[170px] truncate"
+              >
                 {formatDisplayName(currentUser.fullName)}
               </span>
               <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shadow-sm shrink-0 ${
+                className={`hidden sm:flex w-9 h-9 rounded-xl items-center justify-center font-bold text-xs shadow-sm shrink-0 ${
                   currentUser.role === 'student'
                     ? 'bg-blue-600 text-white'
                     : currentUser.role === 'driver'
@@ -206,11 +231,11 @@ function AppContent() {
               type="button"
               data-testid="header-signout-btn"
               onClick={handleLogout}
-              className="inline-flex items-center justify-center gap-1.5 h-9 px-3 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:hover:bg-rose-950/60 dark:hover:text-rose-300 dark:hover:border-rose-800 dark:text-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:hover:bg-rose-950/60 dark:hover:text-rose-300 dark:hover:border-rose-800 dark:text-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
               title="Sign Out of Rove"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span>Sign Out</span>
             </button>
           </div>
         </div>
@@ -219,21 +244,27 @@ function AppContent() {
       {/* DISTINCT EXPERIENCE ROUTING: STRICT ROLE ISOLATION */}
       <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
         {currentUser.role === 'student' ? (
-          <StudentDashboard currentUser={currentUser} onLogout={handleLogout} />
+          <StudentDashboard
+            currentUser={currentUser}
+            onLogout={handleLogout}
+            onNavigateHome={navigateToHome}
+          />
         ) : currentUser.role === 'driver' ? (
           <DriverDashboard
             currentUser={currentUser}
             onLogout={handleLogout}
+            onNavigateHome={navigateToHome}
             onSessionRevoked={() => {
               localStorage.removeItem('rove_auth_token');
               localStorage.removeItem('uniride_auth_token');
               setAuthToken(null);
               setCurrentUser(null);
+              setShowHomePage(false);
               driverGpsSession.stopOnLogout().catch(() => {});
             }}
           />
         ) : (
-          <AdminDashboard currentUser={currentUser} />
+          <AdminDashboard currentUser={currentUser} onNavigateHome={navigateToHome} />
         )}
       </main>
 

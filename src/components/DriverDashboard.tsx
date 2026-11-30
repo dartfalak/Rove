@@ -34,10 +34,15 @@ import { getAuthHeaders } from '../utils/authHeaders.ts';
 interface DriverDashboardProps {
   currentUser: User;
   onLogout?: () => void;
+  onNavigateHome?: () => void;
   onSessionRevoked?: () => void;
 }
 
-export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, onSessionRevoked }) => {
+export const DriverDashboard: React.FC<DriverDashboardProps> = ({
+  currentUser,
+  onNavigateHome,
+  onSessionRevoked,
+}) => {
   const todayStr = new Date().toISOString().split('T')[0];
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
 
@@ -716,11 +721,20 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ currentUser, o
       <div className="bg-gradient-to-r from-emerald-50 via-white to-indigo-50 dark:from-slate-900 dark:via-slate-800 dark:to-indigo-950 text-slate-900 dark:text-white rounded-2xl p-6 sm:p-8 shadow-sm dark:shadow-xl border border-emerald-200/80 dark:border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-6 transition-colors duration-200">
         <div>
           <div className="flex items-center gap-3 flex-wrap mb-3">
-            <img
-              src="/rove-logo.webp"
-              alt="Rove"
-              className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0 ring-1 ring-slate-900/10 dark:ring-white/10"
-            />
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              data-testid="driver-banner-logo-btn"
+              title="Go to Rove Home"
+              aria-label="Go to Rove Home"
+              className="inline-flex items-center cursor-pointer rounded-lg p-0.5 -m-0.5 hover:opacity-90 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0"
+            >
+              <img
+                src="/rove-logo.webp"
+                alt="Rove"
+                className="h-9 sm:h-10 w-auto object-contain rounded-lg shrink-0 ring-1 ring-slate-900/10 dark:ring-white/10"
+              />
+            </button>
             <span className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 rounded-full text-xs font-semibold uppercase tracking-wider border border-emerald-200 dark:border-emerald-500/30">
               Driver Transportation Terminal
             </span>

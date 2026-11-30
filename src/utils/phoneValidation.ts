@@ -47,7 +47,7 @@ export function validatePakistaniPhone(phone: string): PhoneValidationResult {
       return {
         isValid: false,
         formatted: '',
-        error: 'Invalid Pakistani mobile number. Mobile numbers must start with +92 3XX (e.g. +92 300 XXXXXXX).',
+        error: 'Invalid Pakistani mobile number. Mobile numbers must start with 3 after +92.',
       };
     }
 
@@ -56,7 +56,7 @@ export function validatePakistaniPhone(phone: string): PhoneValidationResult {
       return {
         isValid: false,
         formatted: '',
-        error: `Phone number is too short (${digitsAfter92.length}/10 digits after +92). Please use format: +92 3XX XXXXXXX.`,
+        error: `Phone number is too short (${digitsAfter92.length}/10 digits required after +92).`,
       };
     }
 
@@ -64,14 +64,14 @@ export function validatePakistaniPhone(phone: string): PhoneValidationResult {
       return {
         isValid: false,
         formatted: '',
-        error: `Phone number is too long (${digitsAfter92.length}/10 digits after +92). Please use format: +92 3XX XXXXXXX.`,
+        error: `Phone number is too long (${digitsAfter92.length}/10 digits maximum after +92).`,
       };
     }
 
     return {
       isValid: false,
       formatted: '',
-      error: 'Please enter a valid Pakistani mobile number in +92 3XX XXXXXXX format.',
+      error: 'Please enter a valid 10-digit Pakistani mobile number.',
     };
   }
 

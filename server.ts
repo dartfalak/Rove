@@ -44,6 +44,7 @@ import {
 } from './src/server/sharedRouteService.ts';
 import { isLocationInPakistan, PAKISTAN_LOCATION_ERROR_MSG } from './src/utils/pakistanBoundary.ts';
 import { validatePakistaniPhone } from './src/utils/phoneValidation.ts';
+import { validateSignupPassword } from './src/utils/passwordValidation.ts';
 import { calculatePickupTimeOneHourBefore } from './src/utils/rideScheduleHelper.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 
@@ -394,6 +395,7 @@ app.post('/api/auth/student/register', async (req, res) => {
       fullName,
       email,
       password,
+      confirmPassword,
       phone,
       studentIdNumber,
       gender,
@@ -424,8 +426,14 @@ app.post('/api/auth/student/register', async (req, res) => {
       return res.status(400).json({ error: phoneCheck.error || 'Invalid Pakistani phone number.' });
     }
 
-    if (String(password).length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    const pwdCheck = validateSignupPassword(String(password), confirmPassword);
+    if (!pwdCheck.isComplexityValid) {
+      return res.status(400).json({
+        error: pwdCheck.error || 'Password does not meet security requirements.',
+      });
+    }
+    if (typeof confirmPassword !== 'string' || !pwdCheck.passwordsMatch) {
+      return res.status(400).json({ error: 'Passwords do not match.' });
     }
 
     const existingUsers = await db
@@ -644,9 +652,9 @@ app.post('/api/auth/student/login', async (req, res) => {
 });
 
 function normalizePhoneDigits(phone: string): string {
-  const digits = String(phone || '').replace(/\D/g, '');
-  if (digits.startsWith('0092') && digits.length >= 14) return digits.slice(2, 14);
-  if (digits.startsWith('920') && digits.length === 13) return `92${digits.slice(3)}`;
+  let digits = String(phone || '').replace(/\D/g, '');
+  if (digits.startsWith('0092')) digits = digits.slice(2);
+  if (digits.startsWith('920') && digits.length >= 13) digits = `92${digits.slice(3)}`;
   if (digits.startsWith('92') && digits.length >= 12) return digits.slice(0, 12);
   if (digits.startsWith('0') && digits.length === 11) return `92${digits.slice(1)}`;
   if (digits.startsWith('3') && digits.length === 10) return `92${digits}`;
@@ -671,6 +679,7 @@ app.post('/api/auth/driver/register', async (req, res) => {
       fullName,
       email,
       password,
+      confirmPassword,
       phone,
       licenseNumber,
       vehicleModel,
@@ -696,8 +705,14 @@ app.post('/api/auth/driver/register', async (req, res) => {
       return res.status(400).json({ error: phoneCheck.error || 'Invalid Pakistani phone number.' });
     }
 
-    if (String(password).length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    const pwdCheck = validateSignupPassword(String(password), confirmPassword);
+    if (!pwdCheck.isComplexityValid) {
+      return res.status(400).json({
+        error: pwdCheck.error || 'Password does not meet security requirements.',
+      });
+    }
+    if (typeof confirmPassword !== 'string' || !pwdCheck.passwordsMatch) {
+      return res.status(400).json({ error: 'Passwords do not match.' });
     }
 
     if (cleanEmail) {
@@ -855,8 +870,15 @@ app.post('/api/auth/driver/login', async (req, res) => {
       foundUsers = await db
         .select()
         .from(users)
-        .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+        .where(and(sql`lower(trim(${users.email})) = ${cleanEmail}`, eq(users.role, 'driver')))
         .limit(1);
+      if (foundUsers.length === 0) {
+        foundUsers = await db
+          .select()
+          .from(users)
+          .where(sql`lower(trim(${users.email})) = ${cleanEmail}`)
+          .limit(1);
+      }
     } else {
       const targetDigits = normalizePhoneDigits(rawIdentifier);
       const driverCandidates = await db
@@ -881,10 +903,11 @@ app.post('/api/auth/driver/login', async (req, res) => {
     }
 
     if (foundUsers.length === 0) {
-      return res.status(401).json({ error: 'Invalid driver credentials.' });
+      return res.status(401).json({ error: 'Invalid driver credentials. Please try again.' });
     }
 
-    const user = foundUsers[0];
+    const user =
+      foundUsers.find((u) => verifyPassword(password, u.passwordHash || '')) || foundUsers[0];
     if (user.role !== 'driver') {
       return res
         .status(403)
@@ -893,7 +916,7 @@ app.post('/api/auth/driver/login', async (req, res) => {
 
     const isMatch = verifyPassword(password, user.passwordHash || '');
     if (!isMatch) {
-      return res.status(401).json({ error: 'Invalid driver credentials.' });
+      return res.status(401).json({ error: 'Invalid driver credentials. Please try again.' });
     }
 
     const conflictingStudent = await db

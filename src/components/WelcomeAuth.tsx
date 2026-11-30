@@ -15,13 +15,17 @@ import {
   Shield,
   KeyRound,
   Clock,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { User } from '../types.ts';
 import { LocationSearchInput, SelectedLocation } from './LocationSearchInput.tsx';
+import { PasswordSignupFields } from './PasswordSignupFields.tsx';
 import {
   validatePakistaniPhone,
   formatPakistaniPhoneInput,
 } from '../utils/phoneValidation.ts';
+import { validateSignupPassword } from '../utils/passwordValidation.ts';
 import { ThemeToggle } from '../utils/theme.tsx';
 
 interface WelcomeAuthProps {
@@ -50,12 +54,14 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [authNoticeType, setAuthNoticeType] = useState<'error' | 'pending'>('error');
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
 
   // Initial Form Templates
   const initialStudentForm = {
     fullName: '',
     email: '',
     password: '',
+    confirmPassword: '',
     phone: '+92 ',
     studentIdNumber: '',
     gender: 'female',
@@ -67,8 +73,8 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
   const initialDriverForm = {
     fullName: '',
-    email: '',
     password: '',
+    confirmPassword: '',
     phone: '+92 ',
     licenseNumber: '',
     vehicleColor: '',
@@ -81,6 +87,15 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
   // Driver Form State
   const [driverForm, setDriverForm] = useState(initialDriverForm);
   const [driverLoginIdentifier, setDriverLoginIdentifier] = useState('');
+
+  const studentSignupPasswordValidation = validateSignupPassword(
+    studentForm.password,
+    studentForm.confirmPassword
+  );
+  const driverSignupPasswordValidation = validateSignupPassword(
+    driverForm.password,
+    driverForm.confirmPassword
+  );
 
   useEffect(() => {
     if (selectedRole !== 'admin') return;
@@ -145,12 +160,20 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       return;
     }
 
-    // Register flow: Validate Pakistani phone number
+    // Register flow: Validate Pakistani phone number & password requirements
     const phoneCheck = validatePakistaniPhone(studentForm.phone);
     if (!phoneCheck.isValid) {
-      setErrorMsg(
-        phoneCheck.error || 'Please enter a valid Pakistani mobile number in +92 3XX XXXXXXX format.'
-      );
+      setErrorMsg(phoneCheck.error || 'Please enter a valid Pakistani mobile number.');
+      return;
+    }
+
+    if (!studentSignupPasswordValidation.isComplexityValid) {
+      setErrorMsg('Password is invalid. Please choose a stronger password.');
+      return;
+    }
+
+    if (!studentSignupPasswordValidation.passwordsMatch) {
+      setErrorMsg('Passwords do not match.');
       return;
     }
 
@@ -204,16 +227,17 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          if (data.driverStatus === 'pending_approval') {
+          const msg = String(data.error || '');
+          if (data.driverStatus === 'pending_approval' || msg.toLowerCase().includes('pending admin approval')) {
             setAuthNoticeType('pending');
             setErrorMsg(
-              data.error ||
+              msg ||
                 'Your registration is pending admin approval. You’ll be able to access the Driver Portal once your account is approved.'
             );
             return;
           }
           setAuthNoticeType('error');
-          throw new Error(data.error || 'Invalid driver credentials. Please try again.');
+          throw new Error(msg || 'Invalid driver credentials. Please try again.');
         }
 
         onAuthSuccess(data.token, data.user);
@@ -230,24 +254,30 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
       return;
     }
 
-    // Register flow: Validate Pakistani phone number (email optional)
+    // Register flow: Validate Pakistani phone number & password requirements (no email required)
     const phoneCheck = validatePakistaniPhone(driverForm.phone);
     if (!phoneCheck.isValid) {
-      setErrorMsg(
-        phoneCheck.error || 'Please enter a valid Pakistani mobile number in +92 3XX XXXXXXX format.'
-      );
+      setErrorMsg(phoneCheck.error || 'Please enter a valid Pakistani mobile number.');
+      return;
+    }
+
+    if (!driverSignupPasswordValidation.isComplexityValid) {
+      setErrorMsg('Password is invalid. Please choose a stronger password.');
+      return;
+    }
+
+    if (!driverSignupPasswordValidation.passwordsMatch) {
+      setErrorMsg('Passwords do not match.');
       return;
     }
 
     setLoading(true);
     try {
-      const optionalEmail = driverForm.email.trim();
       const res = await fetch('/api/auth/driver/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...driverForm,
-          email: optionalEmail || undefined,
           phone: phoneCheck.formatted,
         }),
       });
@@ -357,7 +387,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               onClick={() => {
                 setSelectedRole('student');
                 setAuthMode('login');
+                setShowLoginPassword(false);
+                setStudentForm({ ...initialStudentForm });
                 setErrorMsg(null);
+                setAuthNoticeType('error');
                 setSuccessMsg(null);
               }}
               className="group relative bg-white hover:bg-blue-50/40 dark:bg-slate-900/80 dark:hover:bg-slate-800/90 border border-slate-200 hover:border-blue-500/60 dark:border-slate-800 dark:hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 flex flex-col justify-between cursor-pointer"
@@ -389,6 +422,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               onClick={() => {
                 setSelectedRole('driver');
                 setAuthMode('login');
+                setShowLoginPassword(false);
                 setDriverLoginIdentifier('');
                 setDriverForm({ ...initialDriverForm });
                 setErrorMsg(null);
@@ -427,6 +461,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               onClick={() => {
                 setSelectedRole('admin');
                 setAdminMode('login');
+                setShowLoginPassword(false);
                 setErrorMsg(null);
                 setSuccessMsg(null);
               }}
@@ -477,8 +512,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 type="button"
                 onClick={() => {
                   setAuthMode('login');
+                  setShowLoginPassword(false);
                   setDriverLoginIdentifier('');
-                  setDriverForm((prev) => ({ ...prev, password: '' }));
+                  setStudentForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
+                  setDriverForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
                   setErrorMsg(null);
                   setAuthNoticeType('error');
                   setSuccessMsg(null);
@@ -495,7 +532,10 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 type="button"
                 onClick={() => {
                   setAuthMode('register');
+                  setShowLoginPassword(false);
                   setDriverLoginIdentifier('');
+                  setStudentForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
+                  setDriverForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
                   setErrorMsg(null);
                   setAuthNoticeType('error');
                   setSuccessMsg(null);
@@ -635,25 +675,25 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                        Phone Number (Pakistani Mobile)
-                      </label>
-                      <span className="text-[10px] text-slate-400 font-mono">+92 3XX XXXXXXX</span>
-                    </div>
-                    <div className="relative">
-                      <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Phone Number
+                    </label>
+                    <div className="relative flex items-center bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl focus-within:ring-2 focus-within:ring-blue-500">
+                      <div className="flex items-center gap-1.5 pl-3 pr-2.5 py-2 border-r border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 text-xs font-mono font-semibold select-none shrink-0">
+                        <Phone className="w-4 h-4 text-slate-500 shrink-0" />
+                        <span>+92</span>
+                      </div>
                       <input
                         type="tel"
                         required
                         data-testid="registration-phone-input"
-                        value={studentForm.phone}
+                        value={studentForm.phone.replace(/^\+92\s*/, '')}
                         onChange={(e) => {
                           const formatted = formatPakistaniPhoneInput(e.target.value);
                           setStudentForm({ ...studentForm, phone: formatted });
                         }}
-                        placeholder="+92 3XX XXXXXXX"
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+                        placeholder="Enter phone number"
+                        className="w-full px-3 py-2 text-xs bg-transparent text-slate-900 dark:text-white focus:outline-none font-mono"
                       />
                     </div>
                     {studentForm.phone && studentForm.phone.trim() !== '+92' && studentForm.phone.trim() !== '' && (
@@ -663,7 +703,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                           if (res.isValid) {
                             return (
                               <span className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Valid Pakistani mobile number
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Valid mobile number
                               </span>
                             );
                           }
@@ -698,7 +738,9 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">University Email</label>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  {authMode === 'register' ? 'Email' : 'University Email'}
+                </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                   <input
@@ -706,26 +748,53 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                     required
                     value={studentForm.email}
                     onChange={(e) => setStudentForm({ ...studentForm, email: e.target.value })}
-                    placeholder="Enter university email address"
+                    placeholder={
+                      authMode === 'register'
+                        ? 'Enter your email address'
+                        : 'Enter university email address'
+                    }
                     className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Password</label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                  <input
-                    type="password"
-                    required
-                    value={studentForm.password}
-                    onChange={(e) => setStudentForm({ ...studentForm, password: e.target.value })}
-                    placeholder="Enter password"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
+              {authMode === 'register' ? (
+                <PasswordSignupFields
+                  password={studentForm.password}
+                  confirmPassword={studentForm.confirmPassword}
+                  onPasswordChange={(val) => setStudentForm((prev) => ({ ...prev, password: val }))}
+                  onConfirmPasswordChange={(val) =>
+                    setStudentForm((prev) => ({ ...prev, confirmPassword: val }))
+                  }
+                  accentColor="blue"
+                  testIdPrefix="student-signup"
+                />
+              ) : (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type={showLoginPassword ? 'text' : 'password'}
+                      required
+                      value={studentForm.password}
+                      onChange={(e) => setStudentForm({ ...studentForm, password: e.target.value })}
+                      placeholder="Enter password"
+                      className="w-full pl-9 pr-10 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((prev) => !prev)}
+                      aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                    >
+                      {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <button
                 type="submit"
@@ -764,25 +833,25 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                        Phone Number
-                      </label>
-                      <span className="text-[10px] text-slate-400 font-mono">+92 3XX XXXXXXX</span>
-                    </div>
-                    <div className="relative">
-                      <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Phone Number
+                    </label>
+                    <div className="relative flex items-center bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl focus-within:ring-2 focus-within:ring-emerald-500">
+                      <div className="flex items-center gap-1.5 pl-3 pr-2.5 py-2 border-r border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 text-xs font-mono font-semibold select-none shrink-0">
+                        <Phone className="w-4 h-4 text-slate-500 shrink-0" />
+                        <span>+92</span>
+                      </div>
                       <input
                         type="tel"
                         required
                         data-testid="registration-phone-input"
-                        value={driverForm.phone}
+                        value={driverForm.phone.replace(/^\+92\s*/, '')}
                         onChange={(e) => {
                           const formatted = formatPakistaniPhoneInput(e.target.value);
                           setDriverForm({ ...driverForm, phone: formatted });
                         }}
-                        placeholder="+92 3XX XXXXXXX"
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
+                        placeholder="Enter phone number"
+                        className="w-full px-3 py-2 text-xs bg-transparent text-slate-900 dark:text-white focus:outline-none font-mono"
                       />
                     </div>
                     {driverForm.phone && driverForm.phone.trim() !== '+92' && driverForm.phone.trim() !== '' && (
@@ -819,22 +888,6 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                       className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                   </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Driver Email <span className="font-normal text-slate-400">(Optional)</span>
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                      <input
-                        type="email"
-                        value={driverForm.email}
-                        onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })}
-                        placeholder="Optional email address"
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
                 </>
               )}
 
@@ -859,20 +912,43 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Password</label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                  <input
-                    type="password"
-                    required
-                    value={driverForm.password}
-                    onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })}
-                    placeholder="Enter password"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
+              {authMode === 'register' ? (
+                <PasswordSignupFields
+                  password={driverForm.password}
+                  confirmPassword={driverForm.confirmPassword}
+                  onPasswordChange={(val) => setDriverForm((prev) => ({ ...prev, password: val }))}
+                  onConfirmPasswordChange={(val) =>
+                    setDriverForm((prev) => ({ ...prev, confirmPassword: val }))
+                  }
+                  accentColor="emerald"
+                  testIdPrefix="driver-signup"
+                />
+              ) : (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type={showLoginPassword ? 'text' : 'password'}
+                      required
+                      value={driverForm.password}
+                      onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })}
+                      placeholder="Enter password"
+                      className="w-full pl-9 pr-10 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((prev) => !prev)}
+                      aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                    >
+                      {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <button
                 type="submit"
@@ -924,14 +1000,22 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({ onAuthSuccess }) => {
                 <div className="relative">
                   <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
                   <input
-                    type="password"
+                    type={showLoginPassword ? 'text' : 'password'}
                     required
                     data-testid="admin-password-input"
                     value={adminForm.password}
                     onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })}
                     placeholder={adminMode === 'setup' ? 'Enter current account password' : 'Enter password'}
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                    className="w-full pl-9 pr-10 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                  >
+                    {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
 

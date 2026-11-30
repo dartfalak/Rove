@@ -50,7 +50,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
   // Filters & search
   const [driverFilter, setDriverFilter] = useState<'all' | 'pending_approval' | 'approved' | 'rejected'>('all');
   const [studentSearch, setStudentSearch] = useState<string>('');
-  const [studentFilter, setStudentFilter] = useState<'all' | 'with_bookings' | 'selected_date'>('all');
+  const [studentFilter, setStudentFilter] = useState<'all' | 'selected_date'>('all');
   const [expandedStudentIds, setExpandedStudentIds] = useState<Record<number, boolean>>({});
 
   // Action feedback banners
@@ -391,9 +391,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
       (s.homeAddress || '').toLowerCase().includes(studentSearch.toLowerCase());
     if (!matchesSearch) return false;
 
-    if (studentFilter === 'with_bookings') {
-      return (s.bookings?.length || 0) > 0;
-    }
     if (studentFilter === 'selected_date') {
       return Boolean(s.bookings?.some((b: any) => b.scheduleDate === selectedDate));
     }
@@ -835,21 +832,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = () => {
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-              {[
+              {([
                 { key: 'all', label: `All (${uniqueStudents.length})` },
-                {
-                  key: 'with_bookings',
-                  label: `With Bookings (${uniqueStudents.filter((s) => (s.bookings?.length || 0) > 0).length})`,
-                },
                 {
                   key: 'selected_date',
                   label: `${selectedDate}`,
                 },
-              ].map((tab) => (
+              ] as const).map((tab) => (
                 <button
                   key={tab.key}
                   type="button"
-                  onClick={() => setStudentFilter(tab.key as any)}
+                  onClick={() => setStudentFilter(tab.key)}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
                     studentFilter === tab.key
                       ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'

@@ -380,7 +380,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
       <div
         aria-hidden="true"
         data-testid="campus-bg-light"
-        className={`fixed inset-0 z-0 pointer-events-none bg-[url('/assets/aistudio/lightmode_85798650.webp')] bg-cover bg-center bg-no-repeat transition-opacity duration-500 ${
+        className={`fixed inset-0 z-0 pointer-events-none bg-[url('/assets/aistudio/lightmode_85798650.webp')] bg-cover bg-center bg-no-repeat saturate-[1.15] contrast-[1.06] transition-opacity duration-500 ${
           isDark ? 'opacity-0' : 'opacity-100'
         }`}
       />
@@ -391,11 +391,11 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
           isDark ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      {/* SUBTLE TRANSLUCENT READABILITY OVERLAY */}
+      {/* SUBTLE TRANSLUCENT READABILITY OVERLAY (Dark Mode only; Light Mode stays crisp & vivid) */}
       <div
         aria-hidden="true"
         data-testid="campus-bg-overlay"
-        className="fixed inset-0 z-0 pointer-events-none bg-gradient-to-b from-white/55 via-white/35 to-white/55 dark:from-slate-950/70 dark:via-slate-950/50 dark:to-slate-950/70 transition-colors duration-300"
+        className="fixed inset-0 z-0 pointer-events-none bg-transparent dark:bg-gradient-to-b dark:from-slate-950/70 dark:via-slate-950/50 dark:to-slate-950/70 transition-colors duration-300"
       />
 
       {/* TOP-RIGHT THEME TOGGLE */}
@@ -417,7 +417,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
           alt="Rove"
           className="h-20 sm:h-24 w-auto object-contain rounded-2xl shadow-lg"
         />
-        <p className="text-slate-800 dark:text-slate-100 text-sm sm:text-base font-semibold mt-2.5 tracking-wide drop-shadow-xs">
+        <p className="text-slate-900 dark:text-slate-100 text-sm sm:text-base font-semibold mt-2.5 tracking-wide drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)] dark:drop-shadow-xs">
           Your campus. Your ride
         </p>
       </button>
@@ -442,7 +442,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
                 setAuthNoticeType('error');
                 setSuccessMsg(null);
               }}
-              className="group relative bg-white/90 hover:bg-white/95 dark:bg-slate-900/85 dark:hover:bg-slate-900/95 border border-slate-200/90 hover:border-blue-500/60 dark:border-slate-800 dark:hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-blue-500/10 backdrop-blur-md flex flex-col justify-between cursor-pointer"
+              className="group relative bg-white hover:bg-white dark:bg-slate-900/85 dark:hover:bg-slate-900/95 border border-slate-200 hover:border-blue-500/60 dark:border-slate-800 dark:hover:border-blue-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl shadow-slate-900/15 dark:shadow-black/40 hover:shadow-2xl hover:shadow-blue-500/15 dark:backdrop-blur-md flex flex-col justify-between cursor-pointer"
             >
               <div>
                 <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 border border-blue-200 dark:bg-blue-600/20 dark:text-blue-400 dark:border-blue-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
@@ -455,7 +455,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
                   Continue as Student
                 </h2>
                 <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
-                  Schedule your daily morning pickups and afternoon drop-offs, select pickup locations with real-time address search, and track your assigned driver on the live map.
+                  Skip the group chats. Your next ride starts here.
                 </p>
               </div>
 
@@ -482,7 +482,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
                 setAuthNoticeType('error');
                 setSuccessMsg(null);
               }}
-              className="group relative bg-white/90 hover:bg-white/95 dark:bg-slate-900/85 dark:hover:bg-slate-900/95 border border-slate-200/90 hover:border-emerald-500/60 dark:border-slate-800 dark:hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl hover:shadow-2xl hover:shadow-emerald-500/10 backdrop-blur-md flex flex-col justify-between cursor-pointer"
+              className="group relative bg-white hover:bg-white dark:bg-slate-900/85 dark:hover:bg-slate-900/95 border border-slate-200 hover:border-emerald-500/60 dark:border-slate-800 dark:hover:border-emerald-500/60 p-8 rounded-3xl text-left transition-all duration-300 shadow-xl shadow-slate-900/15 dark:shadow-black/40 hover:shadow-2xl hover:shadow-emerald-500/15 dark:backdrop-blur-md flex flex-col justify-between cursor-pointer"
             >
               <div>
                 <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-600/20 dark:text-emerald-400 dark:border-emerald-500/30 flex items-center justify-center mb-6 group-hover:scale-105 transition">
@@ -495,7 +495,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
                   Continue as Driver
                 </h2>
                 <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-3 leading-relaxed">
-                  Manage your daily van routes, view assigned student pickup stops in sequence, toggle your availability, and share your live GPS location with students.
+                  Less coordination. Smoother rides. You’re in control.
                 </p>
               </div>
 
@@ -522,7 +522,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
                 setErrorMsg(null);
                 setSuccessMsg(null);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:text-purple-700 dark:text-slate-300 dark:hover:text-purple-300 bg-white/85 hover:bg-white/95 dark:bg-slate-900/80 dark:hover:bg-slate-900/95 border border-slate-200/90 dark:border-slate-800 hover:border-purple-300 dark:hover:border-purple-700/60 transition cursor-pointer shadow-sm backdrop-blur-sm"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-slate-800 hover:text-purple-700 dark:text-slate-300 dark:hover:text-purple-300 bg-white hover:bg-white dark:bg-slate-900/80 dark:hover:bg-slate-900/95 border border-slate-200 dark:border-slate-800 hover:border-purple-300 dark:hover:border-purple-700/60 transition cursor-pointer shadow-md shadow-slate-900/15 dark:shadow-sm dark:backdrop-blur-sm"
             >
               <Shield className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
               Admin Portal Access
@@ -533,7 +533,7 @@ export const WelcomeAuth: React.FC<WelcomeAuthProps> = ({
 
       {/* STAGE 2: AUTHENTICATION FORM (STUDENT, DRIVER, OR RESTRICTED ADMIN) */}
       {selectedRole && (
-        <div className="relative z-10 w-full max-w-lg bg-white/95 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-200">
+        <div className="relative z-10 w-full max-w-lg bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-slate-900/20 dark:backdrop-blur-md animate-in fade-in zoom-in-95 duration-200">
           {/* Back button & Role indicator */}
           <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800 mb-6">
             <button

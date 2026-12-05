@@ -824,8 +824,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
 
       {/* SECTION 3: UNIFIED STUDENTS & BOOKINGS */}
       <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
+        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="min-w-0">
             <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               Students &amp; Bookings ({uniqueStudents.length})
@@ -835,8 +835,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+          <div
+            data-testid="students-bookings-controls"
+            className="flex flex-col items-start lg:items-end gap-2.5 w-full lg:w-auto shrink-0"
+          >
+            <div
+              data-testid="students-filter-row"
+              className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl"
+            >
               {([
                 { key: 'all', label: `All (${uniqueStudents.length})` },
                 {
@@ -859,28 +865,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateHome }
               ))}
             </div>
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                placeholder="Search name, ID, or area..."
-                value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-                className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 w-44 sm:w-52 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAddStudentError(null);
-                setShowAddStudentModal(true);
-              }}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
+            <div
+              data-testid="students-search-action-row"
+              className="flex items-center gap-2.5 w-full sm:w-auto"
             >
-              <Plus className="w-3.5 h-3.5" />
-              Add Student
-            </button>
+              <div className="relative flex-1 min-w-0 sm:flex-initial sm:w-56">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Search name, ID, or area..."
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  className="w-full h-9 pl-8 pr-3 text-xs border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <button
+                type="button"
+                data-testid="add-student-btn"
+                onClick={() => {
+                  setAddStudentError(null);
+                  setShowAddStudentModal(true);
+                }}
+                className="h-9 px-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Student
+              </button>
+            </div>
           </div>
         </div>
 

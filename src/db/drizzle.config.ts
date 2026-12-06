@@ -4,16 +4,15 @@ import * as dotenv from "dotenv";
 // Load environment variables
 dotenv.config();
 
-const sqlHost = process.env.SQL_HOST;
-const sqlDbName = process.env.SQL_DB_NAME;
-const user = process.env.SQL_ADMIN_USER;
-const password = process.env.SQL_ADMIN_PASSWORD;
+const rawUrl = (process.env.DIRECT_URL || process.env.DATABASE_URL || "").trim();
+const slashIdx = rawUrl.indexOf("/", rawUrl.indexOf("://") + 3);
+const connectionUrl =
+  slashIdx !== -1
+    ? `${rawUrl.slice(0, slashIdx)}${rawUrl.slice(slashIdx).split(/\s+/)[0]}`
+    : rawUrl.split(/\s+/)[0];
 
-if (!sqlHost) {
-  console.warn("SQL_HOST is not set in environment variables.");
-}
-if (!sqlDbName) {
-  console.warn("SQL_DB_NAME is not set in environment variables.");
+if (!connectionUrl) {
+  console.warn("DIRECT_URL or DATABASE_URL is not set in environment variables.");
 }
 
 export default defineConfig({
@@ -22,11 +21,7 @@ export default defineConfig({
   dialect: "postgresql",
   schemaFilter: ["public"],
   dbCredentials: {
-    host: sqlHost || "localhost",
-    user: user || "postgres",
-    password: password || "",
-    database: sqlDbName || "postgres",
-    ssl: false,
+    url: connectionUrl,
   },
   verbose: true,
 });
